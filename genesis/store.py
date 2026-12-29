@@ -93,6 +93,31 @@ class Store:
             raise KeyError(run_id)
         return result[0], result[1]
 
+    def reserve(self, run_id: str, tick: int, amount: int) -> bool:
+        """Autocommit the worst case before dispatch, even for concurrent runners."""
+        if not 0 < amount <= 10**12 or self._db.info.transaction_status:
+            raise ValueError("Invalid reservation or active transaction")
+        return (
+            self._db.execute(
+                """
+            UPDATE genesis_runs SET reserved_micros=reserved_micros+%s
+            WHERE id=%s AND latest_tick=%s AND reserved_micros+%s <=
+              (config->'experiment'->>'max_cost_micros')::bigint
+            """,
+                (amount, UUID(run_id), tick - 1, amount),
+            ).rowcount
+            == 1
+        )
+
+    def release_unused(self, run_id: str, unused: int) -> None:
+        if unused < 0:
+            raise ValueError("Invalid settlement")
+        if unused:
+            self._db.execute(
+                "UPDATE genesis_runs SET reserved_micros=reserved_micros-%s WHERE id=%s",
+                (unused, UUID(run_id)),
+            )
+
     def commit(self, run_id: str, tick: int, state: dict, events: list[dict]) -> None:
         run = UUID(run_id)
         with self._db.transaction(), self._db.cursor() as cursor:
@@ -204,6 +229,13 @@ class Store:
                 """INSERT INTO genesis_checkpoints(run_id,tick,state,recorded_at)
                 SELECT %s,tick,state,recorded_at FROM genesis_checkpoints WHERE run_id=%s AND tick<=%s""",
                 (child, parent, tick),
+            )
+            self._db.execute(
+                """
+                UPDATE genesis_runs SET reserved_micros=COALESCE((SELECT (state->>'cost_micros')::bigint
+                  FROM genesis_checkpoints WHERE run_id=%s AND tick=%s),0)
+                WHERE id=%s""",
+                (child, tick, child),
             )
             if copied.rowcount != tick + 1:
                 raise RuntimeError("Incomplete checkpoint history")

@@ -79,6 +79,7 @@ class Experiment(Record):
     reflection_interval: int = Field(default=4, ge=1, le=100)
     recall_limit: int = Field(default=4, ge=1, le=6)
     react_to_messages: bool = True
+    max_cost_micros: int | None = Field(default=None, ge=1, le=10**12)
     max_tokens: int | None = Field(default=None, ge=4096)
 
     name: str = Field(min_length=1, max_length=120)
@@ -198,6 +199,8 @@ class World(Record):
     tick: int = 0
     decisions: int = 0
     tokens: int = 0
+    cost_micros: int = 0
+    budget_blocked: bool = False
     sites: dict[str, Site]
     agents: dict[str, Agent]
 

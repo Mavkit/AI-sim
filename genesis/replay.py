@@ -19,7 +19,10 @@ class Recorded:
         event = self.queue.popleft()
         usage = event["usage"]
         if event["outcome"] == "provider_error":
-            raise GatewayError(event["error"], usage["attempts"], usage["latency_ms"])
+            exc = GatewayError(event["error"], usage["attempts"], usage["latency_ms"])
+            exc.cost_micros = usage.get("cost_micros")
+            exc.budget_blocked = usage.get("budget_blocked", False)
+            raise exc
         raw = (
             json.loads(event["response_json"])
             if "response_json" in event

@@ -275,12 +275,24 @@ def available(context: dict) -> dict:
     return {"anyOf": variants}
 
 
+def token_reserve(config: Experiment) -> int:
+    # Structured adapters include a full schema outside the model observation.
+    if any(
+        n.startswith("provider:") for n in (config.model, *config.assignments.values())
+    ):
+        from .providers import MAX_INPUT, MAX_OUTPUT
+
+        return MAX_INPUT + MAX_OUTPUT
+    return OPTIONS["num_ctx"]
+
+
 def exhausted(world: World, config: Experiment) -> bool:
     return (
-        world.tick >= config.duration_hours
+        world.budget_blocked
+        or world.tick >= config.duration_hours
         or world.decisions >= config.max_decisions
         or config.max_tokens is not None
-        and world.tokens + OPTIONS["num_ctx"] > config.max_tokens
+        and world.tokens + token_reserve(config) > config.max_tokens
     )
 
 
@@ -425,9 +437,20 @@ def take_turn(world: World, config: Experiment, actor: str, provider: Provider) 
             error=str(exc),
             usage={"attempts": exc.attempts, "latency_ms": exc.latency_ms},
         )
+        if exc.cost_micros is not None:
+            event["usage"].update(
+                cost_micros=exc.cost_micros,
+                model=config.assignments.get(actor, config.model),
+            )
+        if exc.budget_blocked:
+            event["usage"]["budget_blocked"] = True
+            world.budget_blocked = True
     usage = event["usage"]
+    world.cost_micros += usage.get("cost_micros", 0)
     counts = [usage.get(k) for k in ("input_tokens", "output_tokens")]
     charged = sum(counts) if None not in counts else OPTIONS["num_ctx"]
+    if "cost_micros" in usage and None in counts:
+        charged = token_reserve(config) if usage.get("attempts") else 0
     event["budget_tokens"] = charged
     world.tokens += charged
     agent.frustration = max(
@@ -509,9 +532,13 @@ def advance(
             order.append(key)
     Random(f"{config.seed}:{world.tick}").shuffle(order)
     for actor in order:
-        if world.decisions >= config.max_decisions or (
-            config.max_tokens is not None
-            and world.tokens + OPTIONS["num_ctx"] > config.max_tokens
+        if (
+            world.budget_blocked
+            or world.decisions >= config.max_decisions
+            or (
+                config.max_tokens is not None
+                and world.tokens + token_reserve(config) > config.max_tokens
+            )
         ):
             break
         world.decisions += 1

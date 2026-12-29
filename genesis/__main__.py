@@ -18,10 +18,15 @@ VERSION = {"prompt": PROMPT_VERSION, "options": OPTIONS, "engine": 2}
 
 
 class LocalModels:
-    def __init__(self, config: Experiment):
+    def __init__(self, config: Experiment, *, allow_external: bool = False):
+        from .providers import configured
+
+        self.ledger: tuple[Store, str] | None = None
         self.config = config
         self.models = {
-            name: Ollama(
+            name: configured(name.removeprefix("provider:"), config.timeout_seconds)
+            if name.startswith("provider:")
+            else Ollama(
                 name,
                 config.timeout_seconds,
                 os.getenv("OLLAMA_ENDPOINT", "http://127.0.0.1:11434"),
@@ -29,12 +34,37 @@ class LocalModels:
             for name in {config.model, *config.assignments.values()}
         }
 
+        for model in self.models.values():
+            if getattr(model, "external", False) and not allow_external:
+                raise ValueError(
+                    "External providers require explicit --allow-external on each run or resume"
+                )
+            reserve = getattr(model, "reserve_micros", 0)
+            if reserve > (config.max_cost_micros or 0):
+                raise ValueError("Missing or insufficient max_cost_micros")
+
     def decide(self, context: dict, schema: dict) -> tuple[str, dict]:
         name = self.config.assignments.get(context["id"], self.config.model)
+        model = self.models[name]
+        reserve = getattr(model, "reserve_micros", 0)
+        if reserve:
+            if not self.ledger:
+                raise RuntimeError("No durable provider budget")
+            db, run = self.ledger
+            if not db.reserve(run, context["hour"], reserve):
+                error = GatewayError(f"{name}: spending limit or stale checkpoint")
+                error.budget_blocked = True
+                error.cost_micros = 0
+                raise error
         try:
-            response, usage = self.models[name].decide(context, schema)
+            response, usage = model.decide(context, schema)
         except GatewayError as exc:
-            raise GatewayError(f"{name}: {exc}", exc.attempts, exc.latency_ms) from exc
+            if reserve and exc.cost_micros is not None:
+                db.release_unused(run, reserve - exc.cost_micros)
+            exc.args = (f"{name}: {exc}",)
+            raise
+        if reserve:
+            db.release_unused(run, reserve - usage["cost_micros"])
         return response, {**usage, "model": name}
 
 
@@ -59,6 +89,11 @@ def main() -> int:
         if name == "fork":
             sub.add_argument("--tick", type=int, required=True)
         if name in {"run", "resume"}:
+            sub.add_argument(
+                "--allow-external",
+                action="store_true",
+                help="Authorize configured external inference for this invocation",
+            )
             sub.add_argument("--hours", type=int, default=1)
     args = parser.parse_args()
     if getattr(args, "hours", 1) < 1:
@@ -108,12 +143,13 @@ def main() -> int:
                 raise ValueError("Incompatible runtime version")
             config = Experiment.model_validate(spec["experiment"])
             world = World.model_validate(state)
-        model = LocalModels(config)
+        model = LocalModels(config, allow_external=args.allow_external)
         if not run:
             run = db.create(
                 {"experiment": config.model_dump(), "version": version},
                 world.model_dump(),
             )
+        model.ledger = (db, run)
         log(run_id=run, start=world.tick)
         status = "paused"
         for _ in range(args.hours):
