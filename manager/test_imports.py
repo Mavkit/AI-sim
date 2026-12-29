@@ -72,6 +72,8 @@ def test_preflight(host, monkeypatch):
     with pytest.raises(ValueError, match="already"):
         imports.preview("local:1", 2)
     assert imports.preview("new:1", 2)["size"] == native.GIB
+    host["available"] = native.GIB
+    assert imports.preview("new:1", 2)["storage_only"]
     with pytest.raises(RuntimeError, match="limit"):
         imports.preview("new:1", 1)
     host["disk_free"] = native.GIB

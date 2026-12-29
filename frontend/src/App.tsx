@@ -84,7 +84,10 @@ function useManager() {
         const verified = await send('preview', params)
         if (
           !window.confirm(
-            'Download ' +
+            (verified.storage_only
+              ? 'Storage only. Current free memory is insufficient for inference. '
+              : '') +
+              'Download ' +
               params.name +
               ' (' +
               size(verified.size) +
@@ -471,7 +474,8 @@ function Library({ host: h, busy, act }: PanelProps) {
                   </small>
                   {!(present?.safe ?? safe) && (
                     <small className="amber">
-                      Insufficient memory headroom
+                      Insufficient memory headroom for inference. Use custom
+                      download to store on disk only.
                     </small>
                   )}
                 </div>

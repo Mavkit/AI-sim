@@ -335,7 +335,9 @@ def pull(name: str, *, verified_size: int | None = None) -> Iterator[dict]:
     host = inventory()
     if not host["running"]:
         raise RuntimeError("Start native Ollama first.")
-    if (verified_size or CATALOG[name]) * 1.25 + 4 * GIB > host["available"]:
+    if verified_size is not None and verified_size + GIB > host["disk_free"]:
+        raise RuntimeError("Insufficient disk headroom for this download.")
+    if verified_size is None and CATALOG[name] * 1.25 + 4 * GIB > host["available"]:
         raise RuntimeError("Insufficient available memory for this model.")
     with _api("POST", "pull", {"model": name, "stream": True}, timeout=120) as response:
         while line := response.readline(65537):

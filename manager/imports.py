@@ -62,8 +62,6 @@ def check_space(host: dict, size: int, budget: int | None):
         raise RuntimeError("Insufficient free disk space including the 1 GiB reserve.")
     if budget is not None and host["disk_used"] + size > budget * native.GIB:
         raise RuntimeError("This model would exceed the configured model disk limit.")
-    if size * 1.25 + 4 * native.GIB > host["available"]:
-        raise RuntimeError("Insufficient available memory for this model.")
 
 
 def preview(name: str, budget: int | None) -> dict:
@@ -77,7 +75,12 @@ def preview(name: str, budget: int | None) -> dict:
             "This tag has changed since catalog verification. Review its revision first."
         )
     check_space(host, result["size"], budget)
-    return result
+    # Pulling to disk does not allocate a model context. Loading remains guarded.
+    return {
+        **result,
+        "storage_only": result["size"] * 1.25 + 4 * native.GIB > host["available"]
+        or host.get("pressure") not in (None, 1),
+    }
 
 
 def parse(text: str) -> tuple[str, dict]:
