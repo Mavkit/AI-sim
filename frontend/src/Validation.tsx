@@ -6,7 +6,8 @@ type Audit = {
   duration_reached: boolean
   fork: boolean
   verified_checkpoints: number
-  turns_per_agent: number
+  scheduled_rounds: number
+  turns_per_agent: number | null
   groups: {
     model: string
     population: number
@@ -39,7 +40,7 @@ export default function Validation({ id, end }: { id: string; end: number }) {
   }
   return (
     <details>
-      <summary>Verify replay and equal turns</summary>
+      <summary>Verify replay and turn eligibility</summary>
       <small>
         Check all agents from the initial state through hour {end}, including
         their recorded model revisions. This reads saved responses and uses no
@@ -61,7 +62,9 @@ export default function Validation({ id, end }: { id: string; end: number }) {
           <div className="row">
             <strong>
               {result.verified_checkpoints} checkpoints verified ·{' '}
-              {result.turns_per_agent} turns each
+              {result.turns_per_agent === null
+                ? result.scheduled_rounds + ' rounds · eligible turns verified'
+                : result.turns_per_agent + ' turns each'}
             </strong>
             <a
               href={

@@ -63,7 +63,8 @@ def profile(agents: dict, actor: str, state: dict, initial: dict) -> dict:
     units = sum(agent["inventory"].values())
     return {
         "inventory": units,
-        "inventory_change": units - sum(initial["agents"][actor]["inventory"].values()),
+        "inventory_change": units
+        - sum(initial["agents"].get(actor, {}).get("inventory", {}).values()),
         "properties": sum(
             actor in h["members"] and h.get("built_at") is not None
             for h in state.get("commons", {}).values()
@@ -110,6 +111,10 @@ def compare(
     facets = defaultdict(set)
     for key, a in sorted(agents.items()):
         name = spec.get("assignments", {}).get(key, spec.get("model", "unknown"))
+        if spec.get("geography") and key not in spec["assignments"]:
+            name = spec["assignments"][
+                f"a{(int(key[1:]) - 1) % spec['population'] + 1:03}"
+            ]
         metadata = REGISTRY.get(name, {})
         values = {
             "actor": key,

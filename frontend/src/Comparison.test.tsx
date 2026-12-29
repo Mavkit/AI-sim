@@ -238,7 +238,7 @@ it('verifies a specific study checkpoint on demand and labels a custom allocatio
   vi.stubGlobal('fetch', get)
   render(<Comparison id="test" tick={24} />)
   fireEvent.click(screen.getByText('Compare model groups'))
-  fireEvent.click(await screen.findByText('Verify replay and equal turns'))
+  fireEvent.click(await screen.findByText('Verify replay and turn eligibility'))
   expect(get).toHaveBeenCalledTimes(1)
   fireEvent.click(screen.getByText('Verify study'))
   await screen.findByText(/25 checkpoints verified/)

@@ -167,7 +167,12 @@ Pact = Literal[
     "tradition",
     "belief",
     "currency",
+    "union",
+    "community_name",
+    "trade_agreement",
+    "boundary",
 ]
+REGIONAL_PACTS = {"union", "community_name", "trade_agreement", "boundary"}
 PACT_ACTIONS = {"invite", "agree", "refuse", "leave_pact"}
 
 
@@ -196,7 +201,7 @@ def pact_action(world: World, actor: str, p: Proposal) -> str:
     assert target is not None
     agent = world.agents[actor]
     peer = world.agents.get(target)
-    if not world.voluntary_pacts:
+    if not world.voluntary_pacts or (p.pact in REGIONAL_PACTS and not world.atlas):
         return "disabled"
     if not peer or peer is agent or min(agent.age, peer.age) < 18:
         return "invalid_recipient"

@@ -46,7 +46,7 @@ class StockChange(Record):
 
 
 class Intervention(StockChange):
-    tick: int = Field(ge=1, le=8760)
+    tick: int = Field(ge=1, le=87600)
 
 
 class Connection(Record):
@@ -64,7 +64,59 @@ class InitialEnterprise(Record):
     treasury: dict[Resource, Amount]
 
 
+class Capability(Record):
+    effort: int = Field(ge=1, le=20)
+    materials: dict[
+        Literal["food", "water", "wood", "mineral"], Annotated[int, Field(ge=1, le=20)]
+    ] = Field(default_factory=lambda: {"wood": 1}, min_length=1)
+    skill: (
+        Literal["fishing", "carpentry", "foraging", "farming", "navigation"] | None
+    ) = None
+
+
+class Geography(Record):
+    distance: int = Field(default=8, ge=1, le=240)
+    area: int = Field(default=10, ge=1, le=100)
+    resources: int = Field(default=100, ge=0, le=10000)
+    climate: Literal["mild", "rough", "dry"] = "mild"
+    growth: bool = False
+    limit: int = Field(default=150, ge=2, le=500)
+    descent: Literal["initiator", "partner", "random"] = "initiator"
+    aging_days: int = Field(default=365, ge=1, le=365)
+    lifespan: int = Field(default=85, ge=69, le=120)
+    capabilities: dict[
+        Annotated[str, Field(pattern=r"^[a-z][a-z -]{0,23}$")],
+        Annotated[int, Field(ge=1, le=20)] | Capability,
+    ] = Field(
+        default_factory=lambda: dict.fromkeys(
+            [
+                "water transport",
+                "navigation",
+                "agriculture",
+                "toolmaking",
+                "construction",
+                "preservation",
+                "energy",
+                "communication",
+                "storage",
+                "manufacturing",
+                "defense",
+            ],
+            2,
+        ),
+        max_length=50,
+    )
+
+
 class Experiment(Record):
+    geography: Geography | None = None
+    origins: dict[str, str] = Field(default_factory=dict)
+
+    def model_for(self, actor):
+        if self.geography and actor not in self.assignments:
+            actor = f"a{(int(actor[1:]) - 1) % self.population + 1:03}"
+        return self.assignments.get(actor, self.model)
+
     study: Short | None = None
     assignment_seed: int | None = None
     concurrency: int = Field(default=1, ge=1, le=4)
@@ -100,19 +152,30 @@ class Experiment(Record):
     hypothesis: str = Field(max_length=500)
     population: int = Field(ge=1, le=100)
     seed: int
-    duration_hours: int = Field(ge=1, le=8760)
+    duration_hours: int = Field(ge=1, le=87600)
     model: str = Field(pattern=r"^[A-Za-z0-9._:/-]{1,100}$")
     assignments: dict[
         str, Annotated[str, Field(pattern=r"^[A-Za-z0-9._:/-]{1,100}$")]
     ] = Field(default_factory=dict)
     decision_interval: int = Field(ge=1, le=24)
-    max_decisions: int = Field(ge=1, le=876000)
+    max_decisions: int = Field(ge=1, le=43800000)
     timeout_seconds: int = Field(ge=1, le=600)
     sites: dict[Location, Site] = Field(min_length=1, max_length=64)
     record_responses: bool = False
 
     @model_validator(mode="after")
     def check_routes(self) -> Self:
+        if self.geography:
+            if (
+                self.study not in {"archipelago-v1/006", "archipelago-v2/006"}
+                or self.origins.keys() != self.assignments.keys()
+                or len(self.origins) != self.population
+                or self.geography.limit < self.population
+                or self.connections
+            ):
+                raise ValueError("Invalid shared world configuration")
+        elif self.duration_hours > 8760 or self.max_decisions > 876000:
+            raise ValueError("Island trial limit exceeded")
         if (
             set(self.assignments)
             | set(self.profiles)
@@ -204,6 +267,7 @@ class Agent(Record):
 
 
 class World(Record):
+    atlas: dict = Field(default_factory=dict)
     voluntary_pacts: bool = False
     setting: Short | None = None
     decision_style: Literal["standard", "menu"] = "standard"
@@ -314,7 +378,7 @@ def island(config: Experiment) -> World:
                 update=profile.model_dump(exclude_none=True, exclude={"traits"})
             )
             agents[actor] = agent
-    return World(
+    world = World(
         voluntary_pacts=bool(config.study),
         setting=config.setting,
         decision_style=config.decision_style,
@@ -337,6 +401,12 @@ def island(config: Experiment) -> World:
         sites={k: v.model_copy(deep=True) for k, v in config.sites.items()},
         agents=agents,
     )
+
+    if config.geography:
+        from .archipelago import initialize
+
+        initialize(world, config)
+    return world
 
 
 def perceive(world: World, actor: str, limit: int = 4) -> dict:
@@ -378,6 +448,10 @@ def perceive(world: World, actor: str, limit: int = 4) -> dict:
         "social": social.view(agent, ids, world.tick),
         "recall": recalled,
     }
+    if world.atlas:
+        from .archipelago import observe
+
+        context["local"] = observe(world, actor, ids)
     if world.voluntary_pacts:
         context["pacts"] = social.pact_view(agent, ids, world.tick)
     if world.setting:
