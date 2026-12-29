@@ -9,6 +9,7 @@ import psycopg
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import Field
 
+from genesis.coordination import exclusive_inference
 from genesis.gateway import GatewayError, Ollama
 from genesis.store import Store
 from genesis.world import Record, Short
@@ -126,6 +127,7 @@ OBSERVER_PROMPT = (
 )
 
 
+@exclusive_inference()
 def analyze(
     uid: UUID,
     request: Request,

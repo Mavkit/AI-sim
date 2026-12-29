@@ -10,6 +10,7 @@ from time import time
 
 import httpx
 
+from .coordination import exclusive_inference
 from .gateway import PROMPT_VERSION, GatewayError
 from .world import Experiment
 
@@ -163,11 +164,13 @@ class Scheduler:
             self.peaks.get(name, 0),
         )
 
+    @exclusive_inference()
     def release(self):
         if self.previous and self.previous in _resident():
             _unload(self.previous)
         self.previous = None
 
+    @exclusive_inference()
     def batch(self, requests, decide) -> list[Answer]:
         config = self.config
         key = _key([PROMPT_VERSION, config.model_dump(), requests])
