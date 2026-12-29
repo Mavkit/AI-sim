@@ -1,0 +1,8 @@
+{
+  "population": 20,
+  "hours": 8760,
+  "decisions": 175200,
+  "seconds": 58.72882983303862,
+  "peak_snapshot_bytes": 174823,
+  "total_snapshot_bytes": 1524310696
+}
