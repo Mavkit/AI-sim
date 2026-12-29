@@ -6,7 +6,8 @@ from typing import Literal, Protocol, Self
 
 from pydantic import Field, ValidationError, model_validator
 
-from .gateway import GatewayError
+from . import social
+from .gateway import OPTIONS, GatewayError
 from .world import Experiment, Record, Resource, World, perceive
 
 
@@ -15,7 +16,15 @@ class Provider(Protocol):
 
 
 class Proposal(Record):
-    action: Literal["move", "rest", "consume", "gather", "give", "say"]
+    action: Literal[
+        "move", "rest", "consume", "gather", "give", "say", "offer", "accept", "decline"
+    ]
+    plan: str | None = Field(default=None, min_length=1, max_length=100)
+    goal: str | None = Field(default=None, min_length=1, max_length=100)
+    reflection: str | None = Field(default=None, min_length=1, max_length=140)
+    repeat: bool = False
+    attitude: Literal["warm", "neutral", "cold"] | None = None
+    requested: Resource | None = None
     summary: str = Field(min_length=1, max_length=160)
     resource: Resource | None = None
     target: str | None = Field(default=None, min_length=1, max_length=24)
@@ -28,20 +37,36 @@ class Proposal(Record):
             "rest": set(),
             "gather": {"resource"},
             "consume": {"resource"},
+            "offer": {"target", "resource", "requested"},
+            "accept": {"target"},
+            "decline": {"target"},
             "give": {"resource", "target"},
             "say": {"target", "message"},
         }
         if (
-            self.model_dump(exclude_none=True).keys() - {"action", "summary"}
+            self.model_dump(exclude_none=True).keys()
+            - {"action", "summary", "goal", "plan", "reflection", "repeat", "attitude"}
             != expected[self.action]
         ):
             raise ValueError("Incorrect action arguments")
-        for text in (self.message, self.summary, self.target):
+        if self.attitude and self.action not in SOCIAL:
+            raise ValueError("Appraisal requires interaction")
+        if self.repeat and self.action != "gather":
+            raise ValueError("Only gathering can repeat")
+        for text in (
+            self.message,
+            self.summary,
+            self.target,
+            self.goal,
+            self.plan,
+            self.reflection,
+        ):
             if text and not text.isprintable():
                 raise ValueError("Control character")
         return self
 
 
+SOCIAL = {"give", "say", "offer", "accept", "decline"}
 SCHEMA = Proposal.model_json_schema()
 
 
@@ -65,76 +90,214 @@ def apply(world: World, actor: str, p: Proposal) -> str:
             return "cannot_consume"
         agent.inventory[item] -= 1
         agent.needs[item] = max(0, agent.needs[item] - 50)
-    elif p.action in ("give", "say"):
-        assert p.target is not None
-        peer = world.agents.get(p.target)
-        if peer is None or peer is agent or peer.location != agent.location:
-            return "invalid_recipient"
-        if p.action == "give":
-            assert item is not None
-            if not agent.inventory[item]:
-                return "insufficient_inventory"
-            agent.inventory[item] -= 1
-            peer.inventory[item] += 1
-        for person, other in [(agent, p.target), (peer, actor)]:
-            person.contacts[other] = person.contacts.get(other, 0) + 1
-        peer.remember(
+    elif p.action in SOCIAL:
+        return social.interact(world, actor, p)
+    return "accepted"
+
+
+def available(context: dict) -> dict:
+    """Constrain the decoder to actions known to the actor. Revalidate on execution."""
+    inventory = context["self"]["inventory"]
+    held = [k for k, v in sorted(inventory.items()) if v]
+    peers = list(context["peers"])
+    offers = list(context["social"]["offers"])
+    choices = {
+        "move": {"target": context["site"]["routes"]},
+        "consume": {"resource": [r for r in held if r != "wood"]},
+        "gather": {
+            "resource": [r for r, v in sorted(context["site"]["stock"].items()) if v]
+        },
+        "say": {"target": peers, "message": None},
+        "give": {"target": peers, "resource": held},
+        "offer": {
+            "target": peers,
+            "resource": held,
+            "requested": ["food", "water", "wood"],
+        },
+        "accept": {"target": offers},
+        "decline": {"target": offers},
+        "rest": {},
+    }
+    variants = []
+    for action, fields in choices.items():
+        if any(v == [] for v in fields.values()):
+            continue
+        props = {
+            "action": {"enum": [action]},
+            "summary": {"type": "string", "minLength": 1, "maxLength": 160},
+        }
+        for key, values in fields.items():
+            props[key] = (
+                {"enum": values}
+                if values
+                else {"type": "string", "minLength": 1, "maxLength": 200}
+            )
+        required = list(props)
+        if action in SOCIAL:
+            props["attitude"] = {"enum": ["warm", "neutral", "cold"]}
+        if action == "gather":
+            props["repeat"] = {"type": "boolean"}
+        for key in ["plan", "reflection", "goal"] if context["reflect"] else ["plan"]:
+            props[key] = {"type": "string", "minLength": 1, "maxLength": 100}
+        if context["reflect"]:
+            required.append("reflection")
+        variants.append(
             {
-                "hour": world.tick,
-                "from": actor,
-                **p.model_dump(exclude_none=True, exclude={"summary", "target"}),
+                "type": "object",
+                "properties": props,
+                "required": required,
+                "additionalProperties": False,
             }
         )
-    return "accepted"
+    return {"anyOf": variants}
+
+
+def exhausted(world: World, config: Experiment) -> bool:
+    return (
+        world.tick >= config.duration_hours
+        or world.decisions >= config.max_decisions
+        or config.max_tokens is not None
+        and world.tokens + OPTIONS["num_ctx"] > config.max_tokens
+    )
+
+
+def take_turn(world: World, config: Experiment, actor: str, provider: Provider) -> dict:
+    agent = world.agents[actor]
+    site = world.sites[agent.location]
+    agent.memory.observe(world.tick, agent.location, site.stock, site.routes)
+    context = perceive(world, actor, config.recall_limit)
+    agent.turns += 1
+    context["reflect"] = agent.turns % config.reflection_interval == 0
+    context["priority"] = {
+        "goal": agent.goal,
+        "needs": dict(agent.needs),
+        "plan": agent.plan,
+    }
+    # Reconsider a repeated choice without imposing a different outcome.
+    recent = [e.get("proposal") or {} for e in agent.memories if "outcome" in e][-2:]
+    if (
+        len(recent) == 2
+        and recent[0].get("action")
+        and recent[0]["action"] == recent[1].get("action")
+    ):
+        context["reconsider"] = recent[0]["action"]
+    event = {
+        "tick": world.tick,
+        "actor": actor,
+        "location": agent.location,
+        "proposal": None,
+        "source": "model",
+        "trigger": "interaction" if agent.notified else "scheduled",
+    }
+    routine = agent.routine
+    agent.routine = None
+    agent.notified = False
+    try:
+        if (
+            routine
+            and event["trigger"] == "scheduled"
+            and not context["reflect"]
+            and max(agent.needs.values()) < 80
+        ):
+            event.update(
+                source="routine", usage={"input_tokens": 0, "output_tokens": 0}
+            )
+            proposal = Proposal(
+                action="gather",
+                resource=routine,
+                summary="Repeat previous gathering plan",
+            )
+        else:
+            raw, event["usage"] = provider.decide(context, available(context))
+            if config.record_responses:
+                event["response_json"] = json.dumps(raw)
+            proposal = Proposal.model_validate_json(raw)
+        event["proposal"] = proposal.model_dump(
+            exclude_none=True, exclude_defaults=True
+        )
+        peer = proposal.target if proposal.action in SOCIAL else None
+        if peer and peer not in context["peers"]:
+            event["outcome"] = "invalid_recipient"
+        elif (
+            proposal.action in {"accept", "decline"}
+            and peer not in context["social"]["offers"]
+        ):
+            event["outcome"] = "no_active_offer"
+        else:
+            before = social.relationship(world, actor, peer) if peer else None
+            terms = (
+                agent.offers.get(peer)
+                if proposal.action in {"accept", "decline"}
+                else None
+            )
+            event["outcome"] = apply(world, actor, proposal)
+            if event["outcome"] == "accepted":
+                if terms:
+                    event["exchange"] = terms.model_dump()
+                if peer:
+                    after = social.relationship(world, actor, peer)
+                    event["bonds"] = {
+                        actor: agent.bonds[peer].model_dump(),
+                        peer: world.agents[peer].bonds[actor].model_dump(),
+                    }
+                    if before != after:
+                        event["relationship"] = {"before": before, "after": after}
+                if proposal.repeat:
+                    agent.routine = proposal.resource
+                if proposal.plan:
+                    agent.plan = proposal.plan
+                if context["reflect"]:
+                    if proposal.goal:
+                        agent.goal = proposal.goal
+                    if proposal.reflection:
+                        agent.reflections = (agent.reflections + [proposal.reflection])[
+                            -6:
+                        ]
+    except ValidationError:
+        event["outcome"] = "invalid_proposal"
+    except GatewayError as exc:
+        event.update(
+            outcome="provider_error",
+            error=str(exc),
+            usage={"attempts": exc.attempts, "latency_ms": exc.latency_ms},
+        )
+    usage = event["usage"]
+    counts = [usage.get(k) for k in ("input_tokens", "output_tokens")]
+    charged = sum(counts) if None not in counts else OPTIONS["num_ctx"]
+    event["budget_tokens"] = charged
+    world.tokens += charged
+    agent.frustration = max(
+        0, min(100, agent.frustration + (-5 if event["outcome"] == "accepted" else 15))
+    )
+    memory = {k: event[k] for k in ("tick", "location", "proposal", "outcome")}
+    if "exchange" in event:
+        memory["proposal"] = {**event["proposal"], **event["exchange"]}
+    agent.remember(memory)
+    return event
 
 
 def advance(
     current: World, config: Experiment, provider: Provider
 ) -> tuple[World, list[dict]]:
-    if (
-        current.tick >= config.duration_hours
-        or current.decisions >= config.max_decisions
-    ):
+    if exhausted(current, config):
         raise ValueError("Run limit reached")
     world = current.model_copy(deep=True)
     world.tick += 1
-    events = []
-    for agent in world.agents.values():
+    scheduled = (world.tick - 1) % config.decision_interval == 0
+    order = []
+    for key, agent in sorted(world.agents.items()):
         for item, rate in (("food", 4), ("water", 6)):
             agent.needs[item] = min(100, agent.needs[item] + rate)
-    if (world.tick - 1) % config.decision_interval:
-        return world, events
-    order = sorted(world.agents)
+        if scheduled or (config.react_to_messages and agent.notified):
+            order.append(key)
     Random(f"{config.seed}:{world.tick}").shuffle(order)
+    events = []
     for actor in order:
-        if world.decisions >= config.max_decisions:
+        if world.decisions >= config.max_decisions or (
+            config.max_tokens is not None
+            and world.tokens + OPTIONS["num_ctx"] > config.max_tokens
+        ):
             break
-        agent = world.agents[actor]
         world.decisions += 1
-        event = {
-            "tick": world.tick,
-            "actor": actor,
-            "location": agent.location,
-            "proposal": None,
-        }
-        try:
-            raw, event["usage"] = provider.decide(perceive(world, actor), SCHEMA)
-            if config.record_responses:
-                # Escape strings that PostgreSQL JSONB cannot represent.
-                event["response_json"] = json.dumps(raw)
-            proposal = Proposal.model_validate_json(raw)
-            event["proposal"] = proposal.model_dump(exclude_none=True)
-            event["outcome"] = apply(world, actor, proposal)
-        except ValidationError:
-            event["outcome"] = "invalid_proposal"
-        except GatewayError as exc:
-            event.update(
-                outcome="provider_error",
-                error=str(exc),
-                usage={"attempts": exc.attempts, "latency_ms": exc.latency_ms},
-            )
-        agent.remember(
-            {k: event[k] for k in ("tick", "location", "proposal", "outcome")}
-        )
-        events.append(event)
+        events.append(take_turn(world, config, actor, provider))
     return world, events

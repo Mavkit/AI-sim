@@ -30,7 +30,25 @@ Use the printed UUID in place of RUN_UUID. Standard output contains JSON and sta
 
 Copy [the JSON experiment](experiments/island.json) into experiments/ and supply `run --config experiments/copy.json --model NAME` to vary the trial. Change population (1–100), duration (1–8760 hours), sites, finite stocks, seed, model, decision interval, timeout per HTTP operation and run-wide proposal limit. The initial 100 decisions allow five rounds for 20 agents. Raise deliberately for longer runs. Every request has a 4096-token context setting and 192 generated token limit. At most one retry on connection or gateway failures. Decisions include rejected attempts. Set record_responses to true to retain JSON-escaped model text. Exports contain private data.
 
-At hour 1 and each interval thereafter the engine shuffles all agents using the seed and hour. Agents act sequentially on current observations. Between rounds food and water urgency increase, capped at 100. Needs do not yet cause death. Each agent sees six recent personal experiences. Move follows a directed route. Gather transfers one local unit. Consume spends food or water. Give transfers one owned unit. Say delivers a local private message. Rest passes. Contacts count successful exchanges and conversations, without inferring friendship. Stock does not regenerate. Live models may diverge across seeded runs. JSON evidence includes configuration, latest checkpoint and ordered events. Exact replay, full cognition and the graphical simulation observer are future milestones.
+At hour 1 and each interval thereafter the engine shuffles all agents using the seed and hour. Agents act sequentially on current observations. Between rounds food and water urgency increase, capped at 100. Needs do not yet cause death. Each agent stores six recent experiences plus ranked private memories. Move follows a directed route. Gather transfers one local unit. Consume spends food or water. Give transfers one owned unit. Say delivers a local private message. Rest passes. Contacts count successful exchanges and conversations. Directional judgments can produce observer-only relationship indicators. Stock does not regenerate. Live models may diverge across seeded runs. JSON evidence includes configuration, latest checkpoint and ordered events. Exact replay, full cognition and the graphical simulation observer are future milestones.
+
+## Agent cognition
+
+Use the [memory design](docs/memory.md) and [social protocol](docs/social.md) to interpret observations. Optional JSON keys include the following settings.
+
+```json
+{
+  "profiles": {
+    "a001": {"goal":"Explore the coast","traits":{"trust":0.35},"values":["independence"]}
+  },
+  "reflection_interval": 4,
+  "recall_limit": 4,
+  "react_to_messages": true,
+  "max_tokens": 50000
+}
+```
+
+Profiles override seeded traits, values, goals, ambitions and background. Reflection runs every N personal turns. The model can propose plans, a revised goal at reflection time, or one repeated gathering turn. The engine checks stock again. A successful interaction can schedule an earlier decision, so max_decisions may be reached sooner than the baseline estimate. The optional token budget reserves one 4096-token window before each decision and charges reported input plus output, or the full window for missing telemetry. This is local accounting, not a hardware limit. Cached actions charge zero. Agent statements, plans and summaries are fallible. Derive findings about transfers and movements from accepted actions and checkpoints.
 
 ## Verification
 
