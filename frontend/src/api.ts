@@ -50,6 +50,12 @@ export type Status = {
   swap_used?: number | null
   pressure?: number | null
   registry?: Record<string, Record<string, string | number | null>>
+  study_checks?: {
+    name: string
+    problem: string | null
+    required: number | null
+    fits: boolean | null
+  }[]
   verified_munin_digest?: string
   job: {
     status: string

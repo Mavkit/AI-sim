@@ -752,6 +752,41 @@ export default function App() {
             <Inspector />
             <h2 style={{ marginTop: 32 }}>Model Manager</h2>
             <Machine {...{ host, busy, act }} />
+            {host.study_checks && (
+              <details className="card study-checks">
+                <summary>
+                  Experiment 002 ·{' '}
+                  {host.study_checks.filter((r) => !r.problem).length} of{' '}
+                  {host.study_checks.length} versions benchmarked
+                </summary>
+                <p>
+                  Estimated free memory for one 4,096-token session from a cold
+                  start, including 2 GiB for the system. Running models can
+                  reduce available memory.
+                </p>
+                {host.study_checks.map(({ name, problem, required, fits }) => (
+                  <div key={name}>
+                    <strong>{name}</strong>
+                    <span>{problem ?? 'Benchmark verified'}</span>
+                    <small>
+                      {required === null
+                        ? 'Size pending conversion'
+                        : size(required) +
+                          ' · ' +
+                          (fits === null
+                            ? 'Telemetry unavailable'
+                            : fits
+                              ? 'Fits now'
+                              : 'Wait for headroom')}
+                    </small>
+                  </div>
+                ))}
+                <p>
+                  Individual simulations and a mixed smoke test still require
+                  separate verification.
+                </p>
+              </details>
+            )}
             {job && (
               <section className="job card" role="status">
                 <span>

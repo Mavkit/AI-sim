@@ -16,7 +16,7 @@ from genesis.engine import advance
 from genesis.store import Store
 from genesis.world import Experiment, Record, island
 
-from . import imports, native, trials
+from . import imports, native, studies, trials
 from .benchmark import benchmark, recommend
 from .registry import MUNIN, REGISTRY
 
@@ -95,6 +95,7 @@ def status():
         "recommended": choices["balanced"],
         "recommendations": choices,
         "registry": REGISTRY,
+        "study_checks": studies.checklist(host, data),
         "assignment_slots": ASSIGNMENT_SLOTS,
         "job": job,
         "readonly": trials.READONLY,
