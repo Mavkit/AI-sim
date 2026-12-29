@@ -4,3 +4,6 @@ __pycache__/
 *.egg-info/
 .env
 .ruff_cache/
+frontend/node_modules/
+frontend/dist/
+.genesis/

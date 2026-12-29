@@ -10,9 +10,32 @@ import psycopg
 from pydantic import ValidationError
 
 from .engine import advance
-from .gateway import OPTIONS, PROMPT_VERSION, Ollama
+from .gateway import OPTIONS, PROMPT_VERSION, GatewayError, Ollama
 from .store import Store
 from .world import Experiment, World, island
+
+VERSION = {"prompt": PROMPT_VERSION, "options": OPTIONS, "engine": 1}
+
+
+class LocalModels:
+    def __init__(self, config: Experiment):
+        self.config = config
+        self.models = {
+            name: Ollama(
+                name,
+                config.timeout_seconds,
+                os.getenv("OLLAMA_ENDPOINT", "http://127.0.0.1:11434"),
+            )
+            for name in {config.model, *config.assignments.values()}
+        }
+
+    def decide(self, context: dict, schema: dict) -> tuple[str, dict]:
+        name = self.config.assignments.get(context["id"], self.config.model)
+        try:
+            response, usage = self.models[name].decide(context, schema)
+        except GatewayError as exc:
+            raise GatewayError(f"{name}: {exc}", exc.attempts, exc.latency_ms) from exc
+        return response, {**usage, "model": name}
 
 
 def log(**fields):
@@ -37,7 +60,7 @@ def main() -> int:
     if getattr(args, "hours", 1) < 1:
         parser.error("--hours must be positive")
     with Store(os.environ["DATABASE_URL"]) as db:
-        version = {"prompt": PROMPT_VERSION, "options": OPTIONS, "engine": 1}
+        version = VERSION
         if args.command == "run":
             data = json.loads(args.config.read_text())
             if args.model and isinstance(data, dict):
@@ -63,11 +86,7 @@ def main() -> int:
                 raise ValueError("Incompatible runtime version")
             config = Experiment.model_validate(spec["experiment"])
             world = World.model_validate(state)
-        model = Ollama(
-            config.model,
-            config.timeout_seconds,
-            os.getenv("OLLAMA_ENDPOINT", "http://127.0.0.1:11434"),
-        )
+        model = LocalModels(config)
         if not run:
             run = db.create(
                 {"experiment": config.model_dump(), "version": version},
