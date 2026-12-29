@@ -9,7 +9,7 @@ from pathlib import Path
 import psycopg
 from pydantic import ValidationError
 
-from .engine import advance, exhausted
+from .engine import advance, exhausted, provider_failed
 from .gateway import OPTIONS, PROMPT_VERSION, GatewayError, Ollama
 from .store import Store
 from .world import Experiment, World, island
@@ -115,7 +115,7 @@ def main() -> int:
             db.commit(run, world.tick, world.model_dump(), events)
             for event in events:
                 log(**event)
-            if events and all(e["outcome"] == "provider_error" for e in events):
+            if provider_failed(events):
                 status = "provider_error"
                 break
         if status != "provider_error" and (exhausted(world, config)):

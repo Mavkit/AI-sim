@@ -34,7 +34,7 @@ async function show(readonly = false, fail = false) {
     return Response.json({}, { status: 404 })
   })
   vi.stubGlobal('fetch', request)
-  render(<Evidence id="left" tick={6} />)
+  render(<Evidence sites={['spring']} id="left" tick={6} />)
   expect(request).not.toHaveBeenCalled()
   fireEvent.click(screen.getByText('Research tools'))
   await screen.findByRole('table')
@@ -110,4 +110,21 @@ it('reports a rejected branch without reporting success', async () => {
     ),
   )
   expect(screen.queryByRole('status')).toBeNull()
+})
+
+it('schedules an explicit shortage only in a new branch', async () => {
+  const request = await show()
+  fireEvent.click(screen.getByLabelText('Change resources in branch'))
+  fireEvent.change(screen.getByLabelText('Resource'), {
+    target: { value: 'water' },
+  })
+  fireEvent.click(screen.getByText('Fork run'))
+  await screen.findByText('Created branch branch-id')
+  const write = request.mock.calls.find(
+    ([, options]) => options.method === 'POST',
+  )
+  expect(JSON.parse(String(write?.[1].body))).toEqual({
+    tick: 6,
+    change: { location: 'spring', resource: 'water', quantity: 0 },
+  })
 })

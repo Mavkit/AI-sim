@@ -18,10 +18,10 @@ from pydantic import Field
 from starlette.concurrency import run_in_threadpool
 
 from genesis.__main__ import VERSION, LocalModels
-from genesis.engine import advance, exhausted
+from genesis.engine import advance, exhausted, provider_failed
 from genesis.gateway import OPTIONS
 from genesis.store import Store
-from genesis.world import Experiment, Record, Short, World, island
+from genesis.world import Experiment, Record, Short, StockChange, World, island
 
 DSN = "postgresql://genesis:genesis@127.0.0.1:55432/genesis"
 READONLY = os.getenv("GENESIS_READ_ONLY") == "1"
@@ -130,7 +130,7 @@ def execute(run: str, config: Experiment, world: World, step: bool):
             while not pause.is_set() and not exhausted(world, config):
                 world, events = advance(world, config, models)
                 db.commit(run, world.tick, world.model_dump(), events)
-                if events and all(e["outcome"] == "provider_error" for e in events):
+                if provider_failed(events):
                     errors[run] = (
                         "Inference unavailable. Check Ollama and the assigned models."
                     )
@@ -215,6 +215,7 @@ async def watch(socket: WebSocket):
 
 
 class Fork(Record):
+    change: StockChange | None = None
     tick: int = Field(ge=0, le=8760)
 
 
@@ -225,8 +226,13 @@ def fork(uid: UUID, request: Fork):
             spec, _ = db.load(str(uid))
             if spec.get("version") != VERSION:
                 raise HTTPException(409, "Fork requires a compatible runtime")
-            return {"id": db.fork(str(uid), request.tick)}
-    except (ValueError, KeyError) as exc:
+            return {"id": db.fork(str(uid), request.tick, request.change)}
+    except ValueError as exc:
+        raise HTTPException(
+            422,
+            "Invalid checkpoint or intervention. Choose an earlier hour and a known site without an existing change.",
+        ) from exc
+    except KeyError as exc:
         raise HTTPException(404, "Checkpoint not found") from exc
 
 

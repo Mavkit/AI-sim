@@ -86,3 +86,9 @@ Replay is offline. The verifier rebuilds the initial world and re-executes recor
 ## Performance
 
 See [measured Island workloads](benchmarks/README.md) for the 5, 20, 50 and 100 agent runs, a 365-virtual-day recovery check and separate native inference observations.
+
+## Controlled shortages and replenishment
+
+In **Inspect runs → Research tools**, choose the checkpoint immediately before the treatment. Enable **Change resources in branch** and choose a site, good and absolute quantity. Fork the run, select its new ID under Island trials and advance one hour. A zero resets that site's stock of the chosen good to zero. The engine applies the change before that hour's actions. Agents learn through their local observations. Other sites and personal supplies are untouched. The original run remains available as a control.
+
+For scheduled changes include `"interventions": [{"tick": 12, "location": "spring", "resource": "water", "quantity": 0}]` in the experiment JSON. At most 100 scheduled changes are allowed per run, one per hour. The engine records before and after quantities with researcher provenance. They do not count toward agent decisions. Forks inherit existing schedules.

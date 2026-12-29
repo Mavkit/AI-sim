@@ -9,6 +9,8 @@ from uuid import UUID, uuid4
 import psycopg
 from psycopg.types.json import Jsonb
 
+from .world import Experiment, StockChange, World
+
 
 class StaleTickError(RuntimeError):
     """The run cannot advance from the caller's checkpoint."""
@@ -170,14 +172,29 @@ class Store:
         )
         return {"state": state, "events": list(reversed([row[0] for row in rows]))}
 
-    def fork(self, run_id: str, tick: int) -> str:
+    def fork(self, run_id: str, tick: int, change: StockChange | None = None) -> str:
         """Copy a committed prefix atomically. Never overwrite historical evidence."""
         parent = UUID(run_id)
         child = uuid4()
         with self._db.transaction():
             spec, current = self.load(run_id)
             if not 0 <= tick <= current["tick"]:
-                raise ValueError("Unknown checkpoint")
+                raise KeyError("Unknown checkpoint")
+            if change:
+                from .engine import exhausted
+
+                checkpoint = self._db.execute(
+                    "SELECT state FROM genesis_checkpoints WHERE run_id=%s AND tick=%s",
+                    (parent, tick),
+                ).fetchone()
+                config = Experiment.model_validate(spec["experiment"])
+                if not checkpoint or exhausted(
+                    World.model_validate(checkpoint[0]), config
+                ):
+                    raise ValueError("Checkpoint already at a limit")
+                data = config.model_dump()
+                data["interventions"].append({**change.model_dump(), "tick": tick + 1})
+                spec["experiment"] = Experiment.model_validate(data).model_dump()
             spec["parent"] = {"id": str(parent), "tick": tick}
             self._db.execute(
                 "INSERT INTO genesis_runs(id,config,latest_tick) VALUES (%s,%s,%s)",

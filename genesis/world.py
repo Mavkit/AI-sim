@@ -39,7 +39,19 @@ class Profile(Record):
     ] = Field(default_factory=dict, max_length=13)
 
 
+class StockChange(Record):
+    location: Location
+    resource: Resource
+    quantity: Amount
+
+
+class Intervention(StockChange):
+    tick: int = Field(ge=1, le=8760)
+
+
 class Experiment(Record):
+    interventions: list[Intervention] = Field(default_factory=list, max_length=100)
+
     storehouses: bool = False
     profiles: dict[str, Profile] = Field(default_factory=dict)
     reflection_interval: int = Field(default=4, ge=1, le=100)
@@ -68,6 +80,17 @@ class Experiment(Record):
             f"a{i + 1:03}" for i in range(self.population)
         }:
             raise ValueError("Unknown agent assignment or profile")
+        hours = set()
+        for event in self.interventions:
+            if (
+                event.tick in hours
+                or event.tick > self.duration_hours
+                or event.location not in self.sites
+            ):
+                raise ValueError(
+                    "Require one intervention per hour at a known site within duration"
+                )
+            hours.add(event.tick)
         for name, site in self.sites.items():
             if name in site.routes or set(site.routes) - self.sites.keys():
                 raise ValueError("Routes must point to other existing sites")
