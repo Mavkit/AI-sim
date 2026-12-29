@@ -1,0 +1,245 @@
+// @vitest-environment jsdom
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import Inspector from './Inspector'
+
+const profile = {
+  age: 29,
+  goal: 'Collect food',
+  skill: 'foraging',
+  location: 'beach',
+  needs: { water: 42 },
+  inventory: { wood: 2 },
+  traits: { trust: 0.25 },
+}
+const state = {
+  tick: 7,
+  sites: {
+    beach: { routes: ['forest'], stock: { food: 15 } },
+    forest: { routes: ['beach'], stock: { wood: 16 } },
+  },
+  agents: {
+    a001: {
+      ...profile,
+      name: 'Ari',
+      bonds: { a002: { trust: 22, affinity: 12, last_tick: 4 } },
+      reflections: ['Check the forest'],
+      memory: {
+        observations: [
+          {
+            tick: 2,
+            stock: { wood: 40 },
+            routes: ['spring'],
+            location: 'fields',
+          },
+        ],
+        episodes: [
+          {
+            tick: 4,
+            source: 'reported',
+            sender: 'a002',
+            action: 'say',
+            message: 'Wood nearby',
+            count: 2,
+            outcome: 'accepted',
+          },
+        ],
+      },
+    },
+    a002: {
+      ...profile,
+      name: 'Bea',
+      bonds: { a001: { trust: -2, affinity: 1, last_tick: 4 } },
+    },
+    a003: { ...profile, name: 'Cai' },
+  },
+}
+const message = {
+  tick: 4,
+  actor: 'a002',
+  proposal: {
+    action: 'say',
+    target: 'a001',
+    message: 'Wood nearby',
+    summary: 'Private thought',
+  },
+  location: 'forest',
+  outcome: 'accepted',
+}
+const events = [
+  message,
+  {
+    ...message,
+    outcome: 'invalid_recipient',
+    proposal: { ...message.proposal, message: 'Rejected' },
+  },
+  {
+    ...message,
+    proposal: { ...message.proposal, target: 'a003', message: 'Unrelated' },
+  },
+  {
+    tick: 7,
+    actor: 'a001',
+    outcome: 'accepted',
+    proposal: {
+      action: 'gather',
+      resource: 'food',
+      summary: 'Collect berries',
+    },
+    location: 'beach',
+  },
+]
+const runs = [
+  { id: 'first', name: 'Test run', tick: 7 },
+  { id: 'other', name: 'Earlier run', tick: 1 },
+]
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+async function open() {
+  const read = vi.fn(async (url: string) => {
+    if (url === '/api/runs') return Response.json(runs)
+    if (url.endsWith('other'))
+      return Response.json({
+        state: { tick: 1, agents: { a001: { ...profile, name: 'Finn' } } },
+        events: [],
+      })
+    return Response.json({ state, events })
+  })
+  vi.stubGlobal('fetch', read)
+  render(<Inspector />)
+  expect(read).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('Inspect runs'))
+  await screen.findByText('Collect berries')
+  return read
+}
+it('distinguishes direct observations and reported speech from the decision timeline', async () => {
+  await open()
+  expect(screen.queryByText('Private thought')).toBeNull()
+  fireEvent.click(screen.getByText('Memory'))
+  expect(screen.getByText('Check the forest')).toBeDefined()
+  expect(screen.getByText('wood 40')).toBeDefined()
+  expect(screen.getByText(/reported from Bea.*×2/)).toBeDefined()
+})
+it('shows only delivered messages involving the selected agent and supports search', async () => {
+  await open()
+  fireEvent.click(screen.getByText('Conversations'))
+  const chat = within(
+    screen.getByRole('region', { name: 'Conversations for Ari' }),
+  )
+  expect(chat.getByText('“Wood nearby”')).toBeDefined()
+  expect(chat.queryByText(/Private thought|Rejected|Unrelated/)).toBeNull()
+  const input = chat.getByRole('searchbox')
+  fireEvent.change(input, { target: { value: 'beach' } })
+  expect(chat.queryByText('“Wood nearby”')).toBeNull()
+  fireEvent.change(input, { target: { value: 'FOREST' } })
+  expect(chat.getByText('“Wood nearby”')).toBeDefined()
+})
+it('keeps the direction of bonds when following an edge and resets on run change', async () => {
+  const read = await open()
+  fireEvent.click(screen.getByText('Relationships'))
+  expect(screen.getByText('trust +22')).toBeDefined()
+  expect(screen.getByText('trust -2')).toBeDefined()
+  fireEvent.click(screen.getByText('Inspect Bea'))
+  expect(screen.getByRole('heading', { name: 'Bea' })).toBeDefined()
+  fireEvent.change(screen.getByLabelText(/Experiment run/), {
+    target: { value: 'other' },
+  })
+  await screen.findByText('Finn')
+  expect(screen.queryByText('trust +22')).toBeNull()
+  expect(read.mock.calls.map(([url]) => url)).toEqual([
+    '/api/runs',
+    '/api/runs/first',
+    '/api/runs/other',
+  ])
+})
+it('recovers from an unavailable database', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockRejectedValueOnce(new Error())
+      .mockResolvedValueOnce(Response.json([])),
+  )
+  render(<Inspector />)
+  fireEvent.click(screen.getByText('Inspect runs'))
+  await screen.findByText(/Run history unavailable/)
+  fireEvent.click(screen.getByText('Refresh runs'))
+  await screen.findByText('No saved runs yet.')
+})
+it('uses actual stocks and routes and supports keyboard and pointer selection', async () => {
+  await open()
+  const map = within(screen.getByRole('region', { name: 'World map' }))
+  expect(map.getByText('food 15')).toBeDefined()
+  expect(map.getByText('beach ↔ forest')).toBeDefined()
+  const bea = map.getByRole('button', { name: 'Select Bea at beach' })
+  fireEvent.keyDown(bea, { key: 'Enter' })
+  expect(bea.getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByRole('heading', { name: 'Bea' })).toBeDefined()
+  fireEvent.click(map.getByRole('button', { name: 'Select Cai at beach' }))
+  expect(screen.getByRole('heading', { name: 'Cai' })).toBeDefined()
+  fireEvent.click(map.getByRole('button', { name: 'Zoom in' }))
+  expect(map.getByText('120%')).toBeDefined()
+})
+
+it('refreshes without changing run, agent or tab on a checkpoint notification', async () => {
+  const close = vi.fn()
+  let socket!: WebSocket
+  class Watch {
+    constructor(public url: string) {
+      socket = this as unknown as WebSocket
+    }
+    close = close
+  }
+  vi.stubGlobal('WebSocket', Watch)
+  const read = await open()
+  expect(socket.url).toBe('ws://' + location.host + '/api/watch')
+  fireEvent.click(screen.getByRole('button', { name: 'Select Bea at beach' }))
+  fireEvent.click(screen.getByText('Relationships'))
+  read.mockImplementation(async (url) =>
+    url === '/api/runs'
+      ? Response.json([runs[1], { ...runs[0], tick: 8 }])
+      : Response.json({
+          state: {
+            ...state,
+            tick: 8,
+            agents: {
+              ...state.agents,
+              a002: { ...state.agents.a002, location: 'forest' },
+            },
+          },
+          events,
+        }),
+  )
+  socket.onmessage!(
+    new MessageEvent('message', {
+      data: JSON.stringify({ id: 'first', tick: 8 }),
+    }),
+  )
+  await screen.findByLabelText('Agent at hour 8')
+  expect(
+    screen.getByRole('region', { name: 'Relationships for Bea' }),
+  ).toBeDefined()
+  expect(
+    screen
+      .getByRole('button', { name: 'Select Bea at forest' })
+      .getAttribute('aria-pressed'),
+  ).toBe('true')
+  expect(
+    read.mock.calls
+      .slice(2)
+      .map(([url]) => url)
+      .sort(),
+  ).toEqual(['/api/runs', '/api/runs/first'])
+  fireEvent.click(screen.getByText('Close inspector'))
+  expect(close).toHaveBeenCalledOnce()
+})

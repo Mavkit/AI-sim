@@ -1,0 +1,112 @@
+.runner {
+  padding: 18px 24px;
+  margin-bottom: 22px;
+}
+.runner h2,
+.runner select,
+.runner label {
+  margin: 0;
+}
+.runner select {
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.runner button {
+  min-height: 40px;
+}
+.runner-current {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) auto auto;
+  gap: 18px;
+  align-items: center;
+  margin-top: 15px;
+}
+.runner-progress,
+.runner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.runner-actions:empty {
+  display: none;
+}
+.runner-progress {
+  color: var(--muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.runner-progress span {
+  padding-left: 10px;
+  border-left: 1px solid #394859;
+}
+.runner form {
+  border-top: 1px solid var(--edge);
+  margin-top: 18px;
+  padding-top: 16px;
+}
+.runner-fields {
+  display: grid;
+  grid-template-columns: 1.5fr repeat(3, 1fr) 1.4fr 1fr;
+  gap: 12px;
+  margin-bottom: 15px;
+  align-items: end;
+}
+.runner-fields label {
+  min-width: 0;
+  color: #bfccd9;
+  font-size: 13px;
+}
+.runner-fields input {
+  display: block;
+  margin-top: 6px;
+  padding: 10px;
+  font: inherit;
+  font-size: 15px;
+  color: #eef4fa;
+  background: #0f161f;
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid #354456;
+}
+.runner-fields input:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+.runner [role='alert'] {
+  margin: 12px 0 0;
+}
+@media (max-width: 900px) {
+  .runner-current {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+  }
+  .runner-actions {
+    grid-column: 1/-1;
+  }
+  .runner-fields {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+@media (max-width: 640px) {
+  .runner {
+    padding: 16px;
+  }
+  .runner-current {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .runner-fields {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .runner-actions button {
+    flex: 1;
+    padding-inline: 7px;
+  }
+  .runner-progress {
+    font-size: 13px;
+    gap: 8px;
+  }
+  .runner-fields input {
+    font-size: 16px;
+  }
+}

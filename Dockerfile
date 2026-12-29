@@ -4,6 +4,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY genesis genesis
 COPY tests tests
+COPY conftest.py .
 COPY experiments experiments
 USER 10001
 ENTRYPOINT ["python","-m","genesis"]

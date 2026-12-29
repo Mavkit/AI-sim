@@ -35,6 +35,8 @@ test('checks model fit, confirms a local download and starts a run', async ({
   await page.route('**/api/**', async (route) => {
     const req = route.request()
     const path = new URL(req.url()).pathname
+    if (path === '/api/trials')
+      return route.fulfill({ json: { readonly: false, runs: [] } })
     if (path === '/api/status') return route.fulfill({ json: state })
     expect(req.headers()['x-genesis']).toBe('1')
     expect(req.method()).toBe('POST')

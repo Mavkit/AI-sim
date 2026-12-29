@@ -30,7 +30,7 @@ Use the printed UUID in place of RUN_UUID. Standard output contains JSON and sta
 
 Copy [the JSON experiment](experiments/island.json) into experiments/ and supply `run --config experiments/copy.json --model NAME` to vary the trial. Change population (1–100), duration (1–8760 hours), sites, finite stocks, seed, model, decision interval, timeout per HTTP operation and run-wide proposal limit. The initial 100 decisions allow five rounds for 20 agents. Raise deliberately for longer runs. Every request has a 4096-token context setting and 192 generated token limit. At most one retry on connection or gateway failures. Decisions include rejected attempts. Set record_responses to true to retain JSON-escaped model text. Exports contain private data.
 
-At hour 1 and each interval thereafter the engine shuffles all agents using the seed and hour. Agents act sequentially on current observations. Between rounds food and water urgency increase, capped at 100. Needs do not yet cause death. Each agent stores six recent experiences plus ranked private memories. Move follows a directed route. Gather transfers one local unit. Consume spends food or water. Give transfers one owned unit. Say delivers a local private message. Rest passes. Contacts count successful exchanges and conversations. Directional judgments can produce observer-only relationship indicators. Stock does not regenerate. Live models may diverge across seeded runs. JSON evidence includes configuration, latest checkpoint and ordered events. Exact replay, full cognition and the graphical simulation observer are future milestones.
+At hour 1 and each interval thereafter the engine shuffles all agents using the seed and hour. Agents act sequentially on current observations. Between rounds food and water urgency increase, capped at 100. Needs do not yet cause death. Each agent stores six recent experiences plus ranked private memories. Move follows a directed route. Gather transfers one local unit. Consume spends food or water. Give transfers one owned unit. Say delivers a local private message. Rest passes. Contacts count successful exchanges and conversations. Directional judgments can produce observer-only relationship indicators. Stock does not regenerate. Live models may diverge across seeded runs. JSON evidence includes configuration, latest checkpoint and ordered events. Exact replay, full cognition and broader civilization mechanics are future milestones.
 
 ## Agent cognition
 
@@ -50,10 +50,18 @@ Use the [memory design](docs/memory.md) and [social protocol](docs/social.md) to
 
 Profiles override seeded traits, values, goals, ambitions and background. Reflection runs every N personal turns. The model can propose plans, a revised goal at reflection time, or one repeated gathering turn. The engine checks stock again. A successful interaction can schedule an earlier decision, so max_decisions may be reached sooner than the baseline estimate. The optional token budget reserves one 4096-token window before each decision and charges reported input plus output, or the full window for missing telemetry. This is local accounting, not a hardware limit. Cached actions charge zero. Agent statements, plans and summaries are fallible. Derive findings about transfers and movements from accepted actions and checkpoints.
 
+## Observer controls
+
+Open **New trial** to set a seed, population, schedule and limits. Creation freezes the saved model assignments. Use **Step one hour** or **Start trial**. Only one dashboard job runs at a time. Pause waits for the current hour to commit. If the dashboard process stops, restart it and select the last saved run. The worker runs as fast as inference allows up to its limits. Keep the Mac awake.
+
+**Inspect runs** reads the latest checkpoints of the 100 newest trials, including earlier engine versions. Select the matching run ID independently of the control panel. The zoomable site diagram shows connections, occupants and resources. Distances are illustrative. Select an agent for its private records. Conversation search covers delivered messages among the latest 500 run events. Use CLI export for complete history. WebSocket updates sample committed hours once a second and may skip intermediate views. Refresh manually if disconnected. Older tests may appear with “no model timing data” in their titles. Treat them as unverified.
+
+Launch with `GENESIS_READ_ONLY=1 .venv/bin/python -m manager` after building to reject all dashboard mutations, including model operations. This setting protects the dashboard only. Independent CLI processes can still advance trials. Read-only queries use PostgreSQL read-only sessions. No other users should have access to this local research interface.
+
 ## Verification
 
 ```sh
 docker compose run --rm -T --entrypoint python lab -m pytest -q -p no:cacheprovider tests
 ```
 
-This writes isolated test runs to the project database. CI uses disposable PostgreSQL and mocks inference. For host development create a Python 3.12 virtual environment, install requirements.txt, run `python -m pytest tests` and `ruff check`. Set TEST_DATABASE_URL for integration tests and DATABASE_URL for the host CLI. SQL migrations apply automatically. Never point tests at research data.
+Each test session creates and removes a dedicated PostgreSQL schema. The test user needs schema creation privileges. CI uses disposable PostgreSQL and mocks inference. For host development create a Python 3.12 virtual environment, install requirements.txt, run `python -m pytest tests` and `ruff check`. Set TEST_DATABASE_URL for integration tests and DATABASE_URL for the host CLI. SQL migrations apply automatically. Never point tests at research data.
