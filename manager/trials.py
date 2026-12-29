@@ -1,0 +1,213 @@
+"""Local experiment supervision. A checkpoint is the unit of pause and recovery."""
+
+import asyncio
+import os
+from threading import Event, Lock
+from typing import Literal
+from uuid import UUID
+
+import psycopg
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    HTTPException,
+    WebSocket,
+    WebSocketDisconnect,
+)
+from pydantic import Field
+from starlette.concurrency import run_in_threadpool
+
+from genesis.__main__ import VERSION, LocalModels
+from genesis.engine import advance, exhausted
+from genesis.gateway import OPTIONS
+from genesis.store import Store
+from genesis.world import Experiment, Record, Short, World, island
+
+DSN = "postgresql://genesis:genesis@127.0.0.1:55432/genesis"
+READONLY = os.getenv("GENESIS_READ_ONLY") == "1"
+router = APIRouter()
+gate = Lock()
+pause = Event()
+active: str | None = None
+errors: dict[str, str] = {}
+
+
+class Trial(Record):
+    name: Short
+    population: int = Field(ge=1, le=100)
+    seed: int = Field(ge=-(2**53 - 1), le=2**53 - 1)
+    duration_hours: int = Field(ge=1, le=8760)
+    max_decisions: int = Field(ge=1, le=876000)
+    decision_interval: int = Field(ge=1, le=24)
+
+
+def recent():
+    try:
+        with Store(DSN, readonly=True) as db:
+            return db.recent()
+    except (psycopg.errors.UndefinedTable, psycopg.OperationalError):
+        return []
+
+
+@router.get("/api/runs")
+def runs():
+    return [{k: r[k] for k in ("id", "name", "tick")} for r in recent()]
+
+
+@router.get("/api/runs/{uid}")
+def inspect_run(uid: UUID):
+    try:
+        with Store(DSN, readonly=True) as db:
+            return db.inspection(str(uid))
+    except KeyError as exc:
+        raise HTTPException(404, "Run unavailable") from exc
+
+
+@router.get("/api/trials")
+def trials():
+    records = []
+    for r in recent():
+        if r["version"] != VERSION:
+            continue
+        finished = (
+            r["tick"] >= r["duration_hours"]
+            or r["decisions"] >= r["max_decisions"]
+            or (
+                r["max_tokens"] is not None
+                and r["tokens"] + OPTIONS["num_ctx"] > r["max_tokens"]
+            )
+        )
+        records.append(
+            {
+                **r,
+                "running": r["id"] == active,
+                "finished": finished,
+                "error": errors.get(r["id"]),
+            }
+        )
+    return {"readonly": READONLY, "runs": records}
+
+
+@router.post("/api/trials")
+def create(body: Trial):
+    from .server import BASE, settings, start_db
+
+    if not gate.acquire(False):
+        raise HTTPException(409, "Another job is active")
+    try:
+        data = settings()
+        ids = {f"a{i + 1:03}" for i in range(body.population)}
+        config = Experiment.model_validate(
+            {
+                **BASE.model_dump(),
+                **body.model_dump(),
+                "model": data["default_model"],
+                "assignments": {
+                    k: v for k, v in data["assignments"].items() if k in ids
+                },
+                "profiles": {k: v for k, v in BASE.profiles.items() if k in ids},
+            }
+        )
+        start_db()
+        with Store(DSN) as db:
+            run = db.create(
+                {"version": VERSION, "experiment": config.model_dump()},
+                island(config).model_dump(),
+            )
+        return {"id": run}
+    except (RuntimeError, psycopg.Error) as exc:
+        raise HTTPException(503, "Check Docker Desktop and PostgreSQL") from exc
+    finally:
+        gate.release()
+
+
+def execute(run: str, config: Experiment, world: World, step: bool):
+    global active
+    try:
+        models = LocalModels(config)
+        with Store(DSN) as db:
+            while not pause.is_set() and not exhausted(world, config):
+                world, events = advance(world, config, models)
+                db.commit(run, world.tick, world.model_dump(), events)
+                if events and all(e["outcome"] == "provider_error" for e in events):
+                    errors[run] = (
+                        "Inference unavailable. Check Ollama and the assigned models."
+                    )
+                    break
+                if step:
+                    break
+    except (ValueError, RuntimeError, psycopg.Error) as exc:
+        errors[run] = f"Stopped at last committed checkpoint ({type(exc).__name__})."
+    finally:
+        active = None
+        gate.release()
+
+
+@router.post("/api/trials/{uid}/{action}")
+def control(
+    uid: UUID, action: Literal["start", "step", "pause"], tasks: BackgroundTasks
+):
+    global active
+    from .server import guard_models
+
+    run = str(uid)
+    if action == "pause":
+        if active != run:
+            raise HTTPException(409, "Trial is not running")
+        pause.set()
+        return {"ok": True}
+    if not gate.acquire(False):
+        raise HTTPException(409, "Another job is active")
+    queued = False
+    try:
+        with Store(DSN, readonly=True) as db:
+            spec, state = db.load(run)
+        if spec.get("version") != VERSION:
+            raise HTTPException(409, "Incompatible runtime")
+        config = Experiment.model_validate(spec["experiment"])
+        world = World.model_validate(state)
+        if exhausted(world, config):
+            raise HTTPException(409, "Trial finished")
+        guard_models(config)
+        errors.pop(run, None)
+        pause.clear()
+        active = run
+        tasks.add_task(execute, run, config, world, action == "step")
+        queued = True
+        return {"ok": True}
+    except KeyError as exc:
+        raise HTTPException(404, "Unknown run") from exc
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+    finally:
+        if not queued:
+            gate.release()
+
+
+@router.websocket("/api/watch")
+async def watch(socket: WebSocket):
+    if socket.headers.get("origin") not in {
+        "http://127.0.0.1:8765",
+        "http://localhost:8765",
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+    }:
+        await socket.close(code=1008)
+        return
+    await socket.accept()
+    previous = None
+    try:
+        while True:
+            current = {r["id"]: r["tick"] for r in await run_in_threadpool(recent)}
+            if previous is not None:
+                for run, tick in current.items():
+                    if previous.get(run) != tick:
+                        await socket.send_json({"id": run, "tick": tick})
+            previous = current
+            try:
+                await asyncio.wait_for(socket.receive_text(), timeout=1)
+                break
+            except TimeoutError:
+                pass
+    except (WebSocketDisconnect, OSError):
+        return

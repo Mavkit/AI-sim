@@ -34,6 +34,8 @@ const host: Status = {
 async function dashboard(changes: Partial<Status> = {}) {
   const post = vi.fn()
   vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+    if (url === '/api/trials')
+      return Response.json({ readonly: false, runs: [] })
     if (url === '/api/status') return Response.json({ ...host, ...changes })
     post(url, options)
     return Response.json({ ok: true })

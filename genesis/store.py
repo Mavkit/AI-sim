@@ -15,13 +15,17 @@ class StaleTickError(RuntimeError):
 
 
 class Store:
-    def __init__(self, dsn: str) -> None:
+    def __init__(self, dsn: str, *, readonly: bool = False) -> None:
         self._dsn = dsn
+        self._readonly = readonly
 
     def __enter__(self) -> Self:
-        self._db = psycopg.connect(self._dsn, autocommit=True)
+        self._db = psycopg.connect(self._dsn, autocommit=True, connect_timeout=3)
         try:
-            self._migrate()
+            if self._readonly:
+                self._db.execute("SET default_transaction_read_only = on")
+            else:
+                self._migrate()
         except BaseException:
             self._db.close()
             raise
@@ -118,3 +122,50 @@ class Store:
             )
             for (event,) in cursor:
                 yield event
+
+    def recent(self) -> list[dict]:
+        rows = self._db.execute("""
+            SELECT r.id::text,r.latest_tick,
+                   (r.config->'experiment'->>'name') ||
+                   CASE WHEN r.latest_tick>0 AND NOT EXISTS (
+                     SELECT 1 FROM genesis_events e WHERE e.run_id=r.id
+                       AND e.payload->'usage' ? 'latency_ms'
+                   ) THEN ' · no model timing data' ELSE '' END,
+                   r.config->'version',c.state->'decisions',c.state->'tokens',
+                   r.config->'experiment'->'duration_hours',r.config->'experiment'->'max_decisions',
+                   r.config->'experiment'->'max_tokens'
+            FROM genesis_runs r JOIN genesis_checkpoints c
+              ON r.id=c.run_id AND r.latest_tick=c.tick
+            WHERE r.config ? 'experiment' AND c.state ? 'agents'
+            ORDER BY r.created_at DESC LIMIT 100""")
+        return [
+            dict(
+                zip(
+                    (
+                        "id",
+                        "tick",
+                        "name",
+                        "version",
+                        "decisions",
+                        "tokens",
+                        "duration_hours",
+                        "max_decisions",
+                        "max_tokens",
+                    ),
+                    row,
+                    strict=True,
+                )
+            )
+            for row in rows
+        ]
+
+    def inspection(self, run_id: str) -> dict:
+        config, state = self.load(run_id)
+        if "experiment" not in config or "agents" not in state:
+            raise KeyError(run_id)
+        rows = self._db.execute(
+            """SELECT payload - 'response_json' FROM genesis_events
+            WHERE run_id=%s AND tick<=%s ORDER BY tick DESC, ordinal DESC LIMIT 500""",
+            (UUID(run_id), state["tick"]),
+        )
+        return {"state": state, "events": list(reversed([row[0] for row in rows]))}

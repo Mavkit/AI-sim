@@ -3,7 +3,6 @@
 import json
 import subprocess
 from pathlib import Path
-from threading import Lock
 from typing import Literal
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
@@ -17,17 +16,18 @@ from genesis.engine import advance
 from genesis.store import Store
 from genesis.world import Experiment, Record, island
 
-from . import native
+from . import native, trials
 from .benchmark import benchmark, recommend
 
 ROOT = Path(__file__).resolve().parents[1]
 SETTINGS = ROOT / ".genesis" / "settings.json"
 BASE = Experiment.model_validate_json((ROOT / "experiments/island.json").read_text())
 AGENTS = list(island(BASE).agents)
-app = FastAPI(title="GENESIS Local Model Manager", version="1")
+app = FastAPI(title="GENESIS Observer", version="1")
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 job: dict | None = None
-lock = Lock()
+lock = trials.gate
+app.include_router(trials.router)
 
 
 class Command(Record):
@@ -37,6 +37,8 @@ class Command(Record):
 
 @app.middleware("http")
 async def local(request: Request, call_next):
+    if trials.READONLY and request.method not in {"GET", "HEAD"}:
+        return JSONResponse({"detail": "Observation only"}, 403)
     if request.method != "GET" and (
         request.headers.get("x-genesis") != "1"
         or request.headers.get("origin")
@@ -79,18 +81,19 @@ def status():
     choice = recommend(host["models"], data["benchmarks"])
     if not host["models"]:
         choice = recommend(host["catalog"], {})
-    return {**host, **data, "agents": AGENTS, "recommended": choice, "job": job}
+    return {
+        **host,
+        **data,
+        "agents": AGENTS,
+        "recommended": choice,
+        "job": job,
+        "readonly": trials.READONLY,
+        "active": trials.active,
+    }
 
 
-def run_hour(data: dict) -> str:
-    config = Experiment.model_validate(
-        {
-            **BASE.model_dump(),
-            "model": data["default_model"],
-            "assignments": data["assignments"],
-        }
-    )
-    names = {config.assignments.get(a, config.model) for a in AGENTS}
+def guard_models(config: Experiment):
+    names = {config.assignments.get(a, config.model) for a in island(config).agents}
     for name in names:
         native.guard(name)
     host = native.inventory()
@@ -100,6 +103,9 @@ def run_hour(data: dict) -> str:
         > host["available"]
     ):
         raise RuntimeError("Not enough headroom for the combined model assignments.")
+
+
+def start_db():
     try:
         subprocess.run(
             [
@@ -122,7 +128,19 @@ def run_hour(data: dict) -> str:
         raise RuntimeError(
             "Cannot start PostgreSQL. Check Docker Desktop and local port 55432."
         ) from exc
-    with Store("postgresql://genesis:genesis@127.0.0.1:55432/genesis") as db:
+
+
+def run_hour(data: dict) -> str:
+    config = Experiment.model_validate(
+        {
+            **BASE.model_dump(),
+            "model": data["default_model"],
+            "assignments": data["assignments"],
+        }
+    )
+    guard_models(config)
+    start_db()
+    with Store(trials.DSN) as db:
         from genesis.__main__ import VERSION
 
         world = island(config)

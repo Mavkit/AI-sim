@@ -12,6 +12,8 @@ export type Benchmark = {
   quality: number
 }
 export type Status = {
+  readonly?: boolean
+  active?: string | null
   os: string
   cpu: string
   gpu: string

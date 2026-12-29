@@ -1,3 +1,5 @@
+import Inspector from './Inspector'
+import Runner from './Runner'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Activity,
@@ -65,7 +67,9 @@ function useManager() {
     }
   }, [refresh])
 
-  const busy = Boolean(offline || pending || host?.job?.busy)
+  const busy = Boolean(
+    offline || pending || host?.readonly || host?.active || host?.job?.busy,
+  )
   async function act(
     command: Command,
     params: Params = {},
@@ -422,8 +426,8 @@ export default function App() {
         </div>
       </header>
       <main className="wrap">
-        <h1>Model Manager</h1>
-        <p>Configure local inference for autonomous agents.</p>
+        <h1>Island laboratory</h1>
+        <p>Manage trials, inspect agents and configure native inference.</p>
         {offline && (
           <div role="alert">
             Cannot reach the local API. Showing the last available state while
@@ -438,6 +442,9 @@ export default function App() {
         )}
         {host && (
           <>
+            <Runner busy={busy} ready={host.running} />
+            <Inspector />
+            <h2 style={{ marginTop: 32 }}>Model Manager</h2>
             <Machine {...{ host, busy, act }} />
             {job && (
               <section className="job card" role="status">

@@ -1,0 +1,769 @@
+import { useEffect, useId, useState } from 'react'
+import {
+  ArrowRight,
+  BookOpen,
+  RefreshCw,
+  ScanEye,
+  Minus,
+  Plus,
+  MapPinned,
+} from 'lucide-react'
+import './inspector.css'
+
+type Scores = Record<string, number>
+type Bond = { trust: number; affinity: number; last_tick: number }
+type Action = {
+  action: string
+  target?: string | null
+  resource?: string | null
+  requested?: string | null
+  message?: string | null
+}
+type Episode = Action & {
+  tick: number
+  location?: string | null
+  sender?: string | null
+  source: string
+  outcome: string
+  count: number
+}
+type Observation = {
+  tick: number
+  location: string
+  stock: Scores
+  routes: string[]
+}
+type Agent = {
+  name: string
+  age: number
+  location: string
+  skill: string
+  goal: string
+  ambition?: string
+  background?: string
+  values?: string[]
+  plan?: string
+  frustration?: number
+  reflections?: string[]
+  inventory: Scores
+  needs: Scores
+  traits: Scores
+  memory?: { observations: Observation[]; episodes: Episode[] }
+  bonds?: Record<string, Bond>
+}
+type Decision = {
+  actor: string
+  tick: number
+  location: string
+  proposal: (Action & { summary: string }) | null
+  outcome: string
+  usage?: { model?: string }
+  relationship?: { before: string | null; after: string | null }
+  exchange?: { resource: string; requested: string }
+  source?: string
+  trigger?: string
+}
+type Agents = Record<string, Agent>
+type Run = { id: string; tick: number; name: string }
+type Sites = Record<string, { routes: string[]; stock: Scores }>
+type Snapshot = {
+  state: { agents: Agents; tick: number; sites?: Sites }
+  events: Decision[]
+}
+
+function useRead<T>(url: string, revision: number) {
+  const [result, setResult] = useState<{
+    url: string
+    revision: number
+    data?: T
+    failed?: boolean
+  }>()
+  useEffect(() => {
+    const controller = new AbortController()
+    async function read() {
+      try {
+        const response = await fetch(url, {
+          cache: 'no-store',
+          signal: AbortSignal.any([
+            controller.signal,
+            AbortSignal.timeout(15000),
+          ]),
+        })
+        if (!response.ok) throw new Error()
+        const data: T = await response.json()
+        if (!controller.signal.aborted) setResult({ url, revision, data })
+      } catch {
+        if (!controller.signal.aborted)
+          setResult({ url, revision, failed: true })
+      }
+    }
+    void read()
+    return () => controller.abort()
+  }, [url, revision])
+  // Retain the last frame during a checkpoint refresh, never across runs.
+  return result?.url === url ? result : undefined
+}
+
+function list(values: Scores) {
+  return Object.entries(values)
+    .map(([key, value]) => key + ' ' + value)
+    .join(' · ')
+}
+
+function describe(action: Action, agents: Agents) {
+  const target =
+    action.target &&
+    (action.action !== 'move' && Object.hasOwn(agents, action.target)
+      ? agents[action.target].name
+      : action.target)
+  return [
+    action.action,
+    action.resource,
+    action.requested && 'for ' + action.requested,
+    target && '→ ' + target,
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
+function Memory({ agent, agents }: { agent: Agent; agents: Agents }) {
+  const observations = agent.memory?.observations ?? []
+  const episodes = agent.memory?.episodes ?? []
+  return (
+    <>
+      <h2>Reflections</h2>
+      {agent.reflections?.length ? (
+        agent.reflections
+          .slice()
+          .reverse()
+          .map((note, i) => (
+            <div className="ins-entry" key={i}>
+              {note}
+            </div>
+          ))
+      ) : (
+        <small>No reflections recorded.</small>
+      )}
+      <h2>Last observed supplies</h2>
+      {observations.length ? (
+        observations
+          .slice()
+          .reverse()
+          .map((o) => (
+            <div className="ins-entry" key={o.location}>
+              <b>
+                Hour {o.tick} · {o.location}
+              </b>
+              <div>{list(o.stock) || 'No supplies recorded'}</div>
+              {o.routes.length > 0 && (
+                <small>Routes to {o.routes.join(', ')}</small>
+              )}
+            </div>
+          ))
+      ) : (
+        <small>No observations recorded.</small>
+      )}
+      <h2>Remembered experiences</h2>
+      {episodes.length ? (
+        episodes
+          .slice()
+          .reverse()
+          .map((e, i) => (
+            <div className="ins-entry" key={i}>
+              <small>
+                Hour {e.tick} · {e.source}
+                {e.sender && ' from ' + (agents[e.sender]?.name || e.sender)}
+                {e.location && ' · ' + e.location} · {e.outcome}
+                {e.count > 1 && ' · ×' + e.count}
+              </small>
+              {describe(e, agents)}
+              {e.message && <div>“{e.message}”</div>}
+            </div>
+          ))
+      ) : (
+        <small>No episodes recorded.</small>
+      )}
+    </>
+  )
+}
+
+function Relationships({
+  id,
+  agents,
+  choose,
+}: {
+  id: string
+  agents: Agents
+  choose: (peer: string) => void
+}) {
+  const peers = Object.keys(agents).filter(
+    (peer) =>
+      peer !== id && (agents[id].bonds?.[peer] || agents[peer].bonds?.[id]),
+  )
+  if (!peers.length) return <small>No relationships recorded.</small>
+  return (
+    <>
+      <small>
+        Each arrow shows one agent’s view of another. Scores range from −100 to
+        +100.
+      </small>
+      {peers.map((peer) => (
+        <div key={peer} className="ins-entry">
+          <button onClick={() => choose(peer)}>
+            Inspect {agents[peer].name}
+            <ArrowRight />
+          </button>
+          {[
+            [id, peer],
+            [peer, id],
+          ].map(([from, to]) => {
+            const bond = agents[from].bonds?.[to]
+            if (!bond) return null
+            return (
+              <div key={from} className="ins-edge">
+                <span>
+                  {agents[from].name} → {agents[to].name}
+                  <small>Hour {bond.last_tick}</small>
+                </span>
+                {(['trust', 'affinity'] as const).map((metric) => {
+                  const value = bond[metric]
+                  return (
+                    <div key={metric}>
+                      {metric} {value > 0 ? '+' : ''}
+                      {value}
+                      <div className="ins-axis" aria-hidden="true">
+                        <span
+                          style={{
+                            width: Math.abs(value) / 2 + '%',
+                            left: 50 + Math.min(value, 0) / 2 + '%',
+                            background: value < 0 ? '#f8c77e' : 'var(--mint)',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )
+          })}
+        </div>
+      ))}
+    </>
+  )
+}
+
+function History({
+  id,
+  agents,
+  events,
+  chat,
+}: {
+  id: string
+  agents: Agents
+  events: Decision[]
+  chat: boolean
+}) {
+  const [query, setQuery] = useState('')
+  const items = events
+    .filter((e) => {
+      const p = e.proposal
+      if (!chat) return e.actor === id
+      if (
+        p?.action !== 'say' ||
+        e.outcome !== 'accepted' ||
+        (e.actor !== id && p.target !== id)
+      )
+        return false
+      return [
+        e.actor,
+        agents[e.actor]?.name,
+        p.target,
+        p.target && agents[p.target]?.name,
+        p.message,
+        e.location,
+        'Hour ' + e.tick,
+      ]
+        .join(' ')
+        .toLowerCase()
+        .includes(query.toLowerCase().trim())
+    })
+    .reverse()
+  return (
+    <>
+      {chat && (
+        <label>
+          Search delivered messages
+          <input
+            type="search"
+            value={query}
+            placeholder="Participant, text, place or hour"
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+      )}
+      <small>
+        {items.length} {chat ? 'messages' : 'decisions'} in the latest{' '}
+        {events.length} run events · newest first
+      </small>
+      {items.map((e, i) => {
+        const p = e.proposal
+        return (
+          <div className="ins-entry" key={i}>
+            <small>
+              Hour {e.tick} · {e.location}
+              {!chat && ' · ' + e.outcome.replaceAll('_', ' ')}
+              {!chat && e.trigger && ' · ' + e.trigger}
+              {!chat && e.source && ' · ' + e.source}
+              {!chat && e.usage?.model && ' · ' + e.usage.model}
+            </small>
+            {chat && p?.target ? (
+              <b>
+                {agents[e.actor]?.name || e.actor} →{' '}
+                {agents[p.target]?.name || p.target}
+              </b>
+            ) : (
+              p && (
+                <>
+                  <b>{describe(p, agents)}</b>
+                  <div>{p.summary}</div>
+                  {e.exchange && (
+                    <small>
+                      Offer of {e.exchange.resource} for {e.exchange.requested}
+                    </small>
+                  )}
+                  {e.relationship && (
+                    <small>
+                      Relationship changed from{' '}
+                      {e.relationship.before || 'unclassified'} to{' '}
+                      {e.relationship.after || 'unclassified'}
+                    </small>
+                  )}
+                </>
+              )
+            )}
+            {p?.message && <div>“{p.message}”</div>}
+          </div>
+        )
+      })}
+    </>
+  )
+}
+
+function Profile({ agent: a }: { agent: Agent }) {
+  return (
+    <div className="ins-profile">
+      <h3>{a.name}</h3>
+      <small>
+        Age {a.age} · {a.skill} · {a.location}
+      </small>
+      {a.background && <p>{a.background}</p>}
+      {[
+        ['Current goal', a.goal],
+        ['Plan', a.plan],
+        ['Ambition', a.ambition],
+        ['Values', a.values?.join(', ')],
+        ['Inventory', list(a.inventory)],
+        ['Needs · 100 is urgent', list(a.needs)],
+        ['Simulated frustration', a.frustration?.toString()],
+        ['Traits', list(a.traits)],
+      ].map(
+        ([label, value]) =>
+          value && (
+            <div key={label}>
+              <small>{label}</small>
+              {value}
+            </div>
+          ),
+      )}
+    </div>
+  )
+}
+
+// A breadth-first layout keeps connected sites near one another. Sites
+// have no geographic coordinates, so positions encode no travel distance.
+function mapNodes(sites: Sites, agents: Agents) {
+  const order: string[] = []
+  const columns = Math.ceil(Math.sqrt(Object.keys(sites).length))
+  const pending = new Set(Object.keys(sites).sort())
+  while (pending.size) {
+    const queue = [Array.from(pending)[0]]
+    while (queue.length) {
+      const key = queue.shift()!
+      if (!pending.delete(key)) continue
+      order.push(key)
+      queue.push(...sites[key].routes)
+    }
+  }
+  const groups = order.map((key) =>
+    Object.keys(agents)
+      .filter((k) => agents[k].location === key)
+      .sort(),
+  )
+  const heights = groups.map(
+    (group) => 94 + 44 * Math.max(1, Math.ceil(group.length / 5)),
+  )
+  const offsets = [0]
+  for (let i = 0; i < order.length; i += columns) {
+    offsets.push(
+      offsets.at(-1)! + Math.max(...heights.slice(i, i + columns)) + 60,
+    )
+  }
+  const nodes = order.map((name, i) => ({
+    name,
+    group: groups[i],
+    height: heights[i],
+    x: 30 + (i % columns) * 324,
+    y: 30 + offsets[Math.floor(i / columns)],
+  }))
+  return { nodes, width: columns * 324, height: offsets.at(-1)! }
+}
+
+function SiteMap({
+  sites,
+  agents,
+  id,
+  choose,
+}: {
+  sites: Sites
+  agents: Agents
+  id: string
+  choose: (key: string) => void
+}) {
+  const [zoom, setZoom] = useState(1)
+  const marker = useId()
+  const { nodes, width, height } = mapNodes(sites, agents)
+  return (
+    <section className="ins-map" aria-label="World map">
+      <div className="row">
+        <h2>
+          <MapPinned />
+          Locations and routes
+        </h2>
+        <div className="actions">
+          <button
+            aria-label="Zoom out"
+            disabled={zoom <= 0.6}
+            onClick={() => setZoom(Math.max(0.6, zoom - 0.2))}
+          >
+            <Minus />
+          </button>
+          <button aria-label="Reset map zoom" onClick={() => setZoom(1)}>
+            {Math.round(zoom * 100)}%
+          </button>
+          <button
+            aria-label="Zoom in"
+            disabled={zoom >= 2}
+            onClick={() => setZoom(Math.min(2, zoom + 0.2))}
+          >
+            <Plus />
+          </button>
+        </div>
+      </div>
+      <small>
+        Select a person to inspect them. Scroll to pan. Arrows show allowed
+        travel.
+      </small>
+      <div
+        className="ins-viewport"
+        tabIndex={0}
+        aria-label="Scrollable route diagram"
+        role="region"
+      >
+        <svg
+          role="group"
+          aria-label="Sites, stocks and occupants"
+          viewBox={'0 0 ' + width + ' ' + height}
+          style={{ width: width * zoom, height: height * zoom }}
+        >
+          <defs>
+            <marker
+              id={marker}
+              markerWidth="6"
+              markerHeight="6"
+              refX="5"
+              refY="3"
+              orient="auto-start-reverse"
+            >
+              <path d="M0,0 L6,3 L0,6 z" fill="#88b4d3" />
+            </marker>
+          </defs>
+          {nodes.flatMap((a) =>
+            sites[a.name].routes.map((name) => {
+              const b = nodes.find((node) => node.name === name)!
+              const both = sites[b.name].routes.includes(a.name)
+              if (both && a.name > b.name) return null
+              const x = a.x + 132,
+                y = a.y + a.height / 2,
+                dx = b.x - a.x,
+                dy = b.y + b.height / 2 - y
+              const gap = (h: number) =>
+                Math.min(136 / Math.abs(dx), (h / 2 + 4) / Math.abs(dy))
+              return (
+                <line
+                  key={a.name + '>' + name}
+                  x1={x + dx * gap(a.height)}
+                  y1={y + dy * gap(a.height)}
+                  x2={x + dx * (1 - gap(b.height))}
+                  y2={y + dy * (1 - gap(b.height))}
+                  stroke="#88b4d3"
+                  strokeWidth="2"
+                  markerEnd={'url(#' + marker + ')'}
+                  markerStart={both ? 'url(#' + marker + ')' : undefined}
+                >
+                  <title>
+                    {a.name} {both ? '↔' : '→'} {name}
+                  </title>
+                </line>
+              )
+            }),
+          )}
+          {nodes.map(({ name, group, height, x, y }) => (
+            <g
+              key={name}
+              transform={'translate(' + x + ' ' + y + ')'}
+              role="group"
+              aria-label={
+                name +
+                ' · routes to ' +
+                (sites[name].routes.join(', ') || 'nowhere')
+              }
+            >
+              <rect
+                width="264"
+                height={height}
+                rx="14"
+                fill="#182838"
+                stroke={group.includes(id) ? 'var(--mint)' : '#3e5a75'}
+              />
+              <text x="16" y="28" fontWeight="650" fill="#eff7ff">
+                {name}
+              </text>
+              <text x="16" y="49" fontSize="13" fill="#a8c1d8">
+                {list(sites[name].stock) || 'No supplies recorded'}
+              </text>
+              <text x="16" y="71" fontSize="12" fill="#a8c1d8">
+                {group.length} present
+              </text>
+              {group.map((key, i) => (
+                <g
+                  key={key}
+                  role="button"
+                  className="ins-person"
+                  tabIndex={0}
+                  aria-pressed={id === key}
+                  aria-label={'Select ' + agents[key].name + ' at ' + name}
+                  transform={
+                    'translate(' +
+                    (34 + 49 * (i % 5)) +
+                    ' ' +
+                    (101 + 44 * Math.floor(i / 5)) +
+                    ')'
+                  }
+                  onClick={() => choose(key)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      choose(key)
+                    }
+                  }}
+                >
+                  <title>
+                    {agents[key].name} · {key}
+                  </title>
+                  <rect width="44" height="38" x="-22" y="-19" rx="10" />
+                  <text textAnchor="middle" y="4" fontSize="12">
+                    {agents[key].name}
+                  </text>
+                </g>
+              ))}
+            </g>
+          ))}
+        </svg>
+      </div>
+    </section>
+  )
+}
+
+function Trial({ snapshot }: { snapshot: Snapshot }) {
+  const { agents, tick } = snapshot.state
+  const ids = Object.keys(agents).sort()
+  const [id, select] = useState(ids[0])
+  const [tab, setTab] = useState('Timeline')
+  if (!id) return <small>No agents in this checkpoint.</small>
+  return (
+    <>
+      <label>
+        Agent at hour {tick}
+        <select value={id} onChange={(e) => select(e.target.value)}>
+          {ids.map((k) => (
+            <option key={k} value={k}>
+              {agents[k].name} · {k}
+            </option>
+          ))}
+        </select>
+      </label>
+      {snapshot.state.sites && Object.keys(snapshot.state.sites).length > 0 && (
+        <SiteMap
+          sites={snapshot.state.sites}
+          agents={agents}
+          id={id}
+          choose={select}
+        />
+      )}
+      <div className="ins-panels">
+        <Profile agent={agents[id]} />
+        <div className="card">
+          <div className="tabs">
+            {['Timeline', 'Memory', 'Relationships', 'Conversations'].map(
+              (name) => (
+                <button
+                  key={name}
+                  aria-pressed={tab === name}
+                  onClick={() => setTab(name)}
+                >
+                  {name}
+                </button>
+              ),
+            )}
+          </div>
+          <div
+            className="ins-scroll"
+            key={tab + id}
+            tabIndex={0}
+            role="region"
+            aria-label={tab + ' for ' + agents[id].name}
+          >
+            {tab === 'Memory' ? (
+              <Memory agents={agents} agent={agents[id]} />
+            ) : tab === 'Relationships' ? (
+              <Relationships id={id} agents={agents} choose={select} />
+            ) : (
+              <History
+                agents={agents}
+                id={id}
+                events={snapshot.events}
+                chat={tab === 'Conversations'}
+              />
+            )}
+          </div>
+        </div>
+      </div>
+    </>
+  )
+}
+
+function Detail({ id, revision }: { id: string; revision: number }) {
+  const result = useRead<Snapshot>(
+    '/api/runs/' + encodeURIComponent(id),
+    revision,
+  )
+  if (result?.failed)
+    return <small>Could not read the checkpoint. Refresh to retry.</small>
+  if (!result?.data) return <small>Reading checkpoint…</small>
+  return <Trial snapshot={result.data} />
+}
+
+function Runs() {
+  const [revision, refresh] = useState(0)
+  const [chosen, select] = useState('')
+  const [live, setLive] = useState(false)
+  useEffect(() => {
+    let socket: WebSocket
+    try {
+      socket = new WebSocket(
+        (location.protocol === 'https:' ? 'wss://' : 'ws://') +
+          location.host +
+          '/api/watch',
+      )
+    } catch {
+      return
+    }
+    let timer: number | undefined
+    socket.onopen = () => setLive(true)
+    socket.onerror = socket.onclose = () => setLive(false)
+    socket.onmessage = (event) => {
+      let notice
+      try {
+        notice = JSON.parse(event.data)
+      } catch {
+        return
+      }
+      if (
+        typeof notice?.id !== 'string' ||
+        !Number.isInteger(notice.tick) ||
+        timer !== undefined
+      )
+        return
+      // Coalesce bursts of checkpoint notifications into one pair of reads.
+      timer = window.setTimeout(() => {
+        timer = undefined
+        refresh((value) => value + 1)
+      }, 250)
+    }
+    return () => {
+      window.clearTimeout(timer)
+      socket.onmessage = socket.onopen = socket.onerror = socket.onclose = null
+      socket.close()
+    }
+  }, [])
+  const result = useRead<Run[]>('/api/runs', revision)
+  const runs = result?.data ?? []
+  const id = runs.find((r) => r.id === chosen)?.id || runs[0]?.id
+  useEffect(() => {
+    if (id) select(id)
+  }, [id])
+  return (
+    <>
+      <div className="row">
+        <small>
+          Saved checkpoints · read only ·{' '}
+          {live ? 'Live updates' : 'Manual refresh'}
+        </small>
+        <button onClick={() => refresh((value) => value + 1)}>
+          <RefreshCw />
+          Refresh runs
+        </button>
+      </div>
+      {result?.failed ? (
+        <small>Run history unavailable. Check PostgreSQL and refresh.</small>
+      ) : !result ? (
+        <small>Reading saved runs…</small>
+      ) : !id ? (
+        <small>No saved runs yet.</small>
+      ) : (
+        <>
+          <label>
+            Experiment run
+            <select value={id} onChange={(e) => select(e.target.value)}>
+              {runs.map((run) => (
+                <option key={run.id} value={run.id}>
+                  {run.name} · Hour {run.tick} · {run.id}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Detail id={id} revision={revision} />
+        </>
+      )}
+    </>
+  )
+}
+
+export default function Inspector() {
+  const [open, setOpen] = useState(false)
+  return (
+    <section className="inspector card" aria-label="Agent inspector">
+      <div className="row">
+        <h2>
+          <ScanEye />
+          Agent inspector
+        </h2>
+        <button aria-expanded={open} onClick={() => setOpen(!open)}>
+          <BookOpen />
+          {open ? 'Close inspector' : 'Inspect runs'}
+        </button>
+      </div>
+      {open && <Runs />}
+    </section>
+  )
+}
