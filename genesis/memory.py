@@ -27,6 +27,8 @@ class Episode(BaseModel):
     sender: str | None = None
     resource: str | None = None
     requested: str | None = None
+    organization: str | None = None
+    rule: str | None = None
     message: str | None = None
     urgency: int = Field(ge=0, le=100)
     count: int = 1
@@ -41,6 +43,8 @@ class Episode(BaseModel):
             self.sender,
             self.resource,
             self.requested,
+            self.organization,
+            self.rule,
             self.message,
         )
 
@@ -99,6 +103,8 @@ class Memory(BaseModel):
             outcome=event.get("outcome", "accepted"),
             resource=proposal.get("resource"),
             requested=proposal.get("requested"),
+            organization=proposal.get("organization"),
+            rule=proposal.get("rule"),
             message=proposal.get("message"),
             urgency=urgency,
         )

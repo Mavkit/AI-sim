@@ -7,7 +7,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import commons, social
+from . import commons, governance, social
 from .commons import Storehouse
 from .memory import Memory
 
@@ -50,6 +50,7 @@ class Intervention(StockChange):
 
 
 class Experiment(Record):
+    institutions: bool = False
     interventions: list[Intervention] = Field(default_factory=list, max_length=100)
 
     storehouses: bool = False
@@ -130,6 +131,8 @@ class Agent(Record):
 
 
 class World(Record):
+    institutions: bool = False
+    organizations: dict[str, governance.Organization] = Field(default_factory=dict)
     storehouses: bool = False
     commons: dict[Location, Storehouse] = Field(default_factory=dict)
     tick: int = 0
@@ -224,6 +227,7 @@ def island(config: Experiment) -> World:
             )
             agents[actor] = agent
     return World(
+        institutions=config.institutions,
         storehouses=config.storehouses,
         sites={k: v.model_copy(deep=True) for k, v in config.sites.items()},
         agents=agents,
@@ -267,6 +271,13 @@ def perceive(world: World, actor: str, limit: int = 4) -> dict:
         "social": social.view(agent, ids, world.tick),
         "recall": recalled,
     }
+    if world.institutions:
+        context["organizations"] = governance.view(world, actor)
+        context["local_levies"] = governance.levies(world, actor)
+        context["can_found"] = actor not in world.organizations
+        context["charter_rules"] = (
+            "You may found a club, enterprise or council at this site. Another adult must enlist to ratify. Membership is optional. Motion proposes a rule; support or oppose votes. Levy transfers a matching gathered unit. Leaders can spend treasury funds."
+        )
     if world.storehouses:
         context["storehouse"] = commons.view(world, actor)
     for entries, index in (
