@@ -177,7 +177,15 @@ def test_local_only_and_reviewed_versions(measured):
 
 @pytest.mark.parametrize(
     ("template", "hours", "actors"),
-    [("smoke", 24, 5), ("002", 168, 20), ("002", 720, 20)],
+    [
+        ("smoke", 24, 5),
+        ("002B-smoke", 24, 5),
+        ("002C-smoke", 24, 5),
+        ("002B", 168, 20),
+        ("002C", 168, 20),
+        ("002", 168, 20),
+        ("002", 720, 20),
+    ],
 )
 def test_synthetic_equal_turns_across_restarts(measured, template, hours, actors):
     request = studies.Study(template=template, duration_hours=hours)
@@ -202,3 +210,94 @@ def test_synthetic_equal_turns_across_restarts(measured, template, hours, actors
             world = World.model_validate_json(world.model_dump_json())
     assert {a.turns for a in world.agents.values()} == {hours // 4}
     assert world.tick == hours
+
+
+@pytest.mark.parametrize(
+    "variant,model", [("002B", studies.GRANITE), ("002C", studies.GEMMA)]
+)
+@pytest.mark.parametrize("smoke", [False, True])
+def test_matched_variants_keep_shared_assignments(measured, variant, model, smoke):
+    key = variant + "-smoke" if smoke else variant
+    original = "smoke" if smoke else "002"
+    for seed in [41, 42, 43]:
+        req = studies.Study(template=key, assignment_seed=seed)
+        config, _ = studies.compile_study(req, server.BASE)[0]
+        base = studies.allocations(
+            studies.Study(template=original, assignment_seed=seed)
+        )[0]
+        assert config.assignments == {
+            a: model if tag == "gpt-oss:20b" else tag for a, tag in base.items()
+        }
+        assert config.study == "international-v1/" + key
+        assert len(config.model_digests) == 5
+        assert config.population == (5 if smoke else 20)
+        assert "gpt-oss:20b" not in config.model_digests
+    assert set(studies.INTERNATIONAL) == {*studies.SHARED_MODELS, "gpt-oss:20b"}
+    assert len(studies.TEMPLATES["006"][1]) == 5
+
+
+@pytest.mark.skipif(not os.getenv("TEST_DATABASE_URL"), reason="PostgreSQL required")
+def test_matched_granite_gemma_smoke_evidence(monkeypatch, measured):
+    monkeypatch.setattr(trials, "DSN", os.environ["TEST_DATABASE_URL"])
+    monkeypatch.setattr(server, "start_db", lambda: None)
+    monkeypatch.setattr(server, "guard_models", lambda config: None)
+
+    def decide(self, requests):
+        return [
+            (
+                '{"action":"rest","summary":"wait"}',
+                {
+                    "model": self.config.assignments[ctx["id"]],
+                    "digest": "digest",
+                    "latency_ms": 8,
+                },
+            )
+            for ctx, _ in requests
+        ]
+
+    monkeypatch.setattr(trials.LocalModels, "decide_many", decide)
+    monkeypatch.setattr(
+        server,
+        "settings",
+        lambda: {
+            "benchmarks": {
+                k: {"digest": "digest", "trials": 2, "accepted": 1}
+                for k in studies.REGISTRY
+            }
+        },
+    )
+    client = TestClient(
+        server.app, base_url="http://localhost:8765", headers={"X-Genesis": "1"}
+    )
+    runs = []
+    for design in ["002B-smoke", "002C-smoke"]:
+        req = {"template": design}
+        req["reviewed_versions"] = (
+            client.post("/api/trials/preview", json=req)
+            .raise_for_status()
+            .json()[0]["versions"]
+        )
+        uid = client.post("/api/trials", json=req).raise_for_status().json()["id"]
+        runs.append(uid)
+        client.post(f"/api/trials/{uid}/start").raise_for_status()
+        evidence = (
+            client.get(f"/api/runs/{uid}/validation?end=24").raise_for_status().json()
+        )
+        assert evidence["design"] == "international-v1/" + design
+        assert (
+            evidence["reference_allocation"] and evidence["verified_checkpoints"] == 25
+        )
+        assert evidence["decisions"] == 30
+        assert all(
+            g["decisions"] == 6 and g["benchmark_matches"] for g in evidence["groups"]
+        )
+    matched = (
+        client.get(f"/api/runs/{runs[0]}/matched/{runs[1]}?end=24")
+        .raise_for_status()
+        .json()
+    )
+    assert [
+        (t["from"], t["to"], t["n"])
+        for t in matched["transitions"]
+        if t["from"] != t["to"]
+    ] == [(studies.GRANITE, studies.GEMMA, 1)]

@@ -1,6 +1,8 @@
 """Research-only reference metadata. These fields never enter an agent prompt."""
 
 MUNIN = "munin-ministral3:8b"  # reserved local alias, not a published Ollama tag
+GEMMA = "gemma3:4b"
+GRANITE = "granite3.3:8b"
 REGISTRY = {
     "llama3.2:1b": {
         "developer": "Meta",
@@ -77,5 +79,35 @@ REGISTRY = {
         "version": "f38aa0c53da5f8c49d08c43a99df24ff53167fe68e24664a7777288e7656fdfe",
         "source": "https://ollama.com/library/gpt-oss:20b",
         "size": 13_793_441_427,
+    },
+    GRANITE: {
+        "developer": "IBM Research",
+        "country": "United States",
+        "lineage": "Granite 3.3",
+        "base": "Granite-3.3-8B-Base",
+        "architecture": "granite",
+        "parameters": "8.17B",
+        "quantization": "Q4_K_M",
+        "context": "128K",
+        "license": "Apache-2.0",
+        "languages": "English, German, Spanish, French, Japanese, Portuguese, Arabic, Czech, Italian, Korean, Dutch, Chinese",
+        "version": "fd429f23b90980ed1bef53b990894e7b0199331f6ae90c5650240a7d5b70f1f7",
+        "source": "https://ollama.com/library/granite3.3:8b",
+        "size": 4_942_891_653,
+    },
+    GEMMA: {
+        "developer": "Google",
+        "country": "United States",
+        "lineage": "Gemma 3",
+        "base": "Gemma 3 4B",
+        "architecture": "gemma3",
+        "parameters": "3.88B text + 420M projector",
+        "quantization": "Q4_K_M",
+        "context": "128K",
+        "license": "Gemma Terms of Use",
+        "languages": "140+ languages",
+        "version": "68ceab7e468a31c988b44d5a4984a0e21f58c4f7158c6ce29c1804babac38df7",
+        "source": "https://ollama.com/library/gemma3:4b",
+        "size": 3_350_272_403,
     },
 }

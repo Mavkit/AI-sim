@@ -15,6 +15,9 @@
 |---|---|
 |001 Baseline|One with twenty GPT-OSS 20B agents|
 |002 International|One with four agents each for Llama 3.2 1B, Qwen3 8B, Ministral 3 8B, Munin Ministral 8B and GPT-OSS 20B|
+|002B International · Granite|The four shared groups from 002 plus four IBM Granite 3.3 8B agents in the GPT-OSS slots|
+|002C International · Gemma|The four shared groups from 002 plus four Google Gemma 3 4B agents in the GPT-OSS slots|
+|002B-smoke and 002C-smoke|One day with one adult per model in the corresponding variant|
 |003 European|One with ten agents each for Ministral and Munin|
 |004 Parallel|Five homogeneous worlds of twenty each. Each model receives the sum of all group counts in its own world.|
 |005 Crossover|The same allocation as 002 and a second arm with every person switched. A majority group would prevent complete crossover.|
@@ -25,6 +28,14 @@ Use the same world seed across arms. Assignment shuffling uses a separate random
 Every adult starts on the same beach with two food and two water units, basic survival information, independent memory and no predefined affiliations. Natural supplies are finite. Urgency saturates at 100 in the existing needs model. Long periods after depletion measure behavior under scarcity. They cannot establish mortality or long-term ecological viability.
 
 Study worlds permit voluntary invitations between local adults. An invitation names a proposed relationship or practice and terms. A different adult must agree on a later turn within 48 hours. Either party may leave independently. Romance, marriage, chosen family, alliances, truces, beliefs, traditions and commodity currency conventions are bilateral agreements. No action mandates affection, creates children, mints money or overrides inventories, charter rules or barter. A truce does not erase private appraisals.
+
+## Matched local alternatives
+
+The original 002 design retains GPT-OSS. Select 002B for [IBM Granite 3.3 8B](https://ollama.com/library/granite3.3:8b) (Apache 2.0) or 002C for [Google Gemma 3 4B](https://ollama.com/library/gemma3:4b) (Gemma Terms of Use). Both use text prompts. The Gemma download includes its vision projector. The Model Manager checks each five-model set independently against the pinned [registry](../manager/registry.py). A new registry entry cannot change a default assignment.
+
+For each variant, run the two-round benchmark, then a custom two-hour trial with three adults on the new model and one hour between turns. After verifying replay, select the corresponding smoke design. Keep the same world and assignment seeds, English, four hours between turns, a 4,096-token context, serial calls and no observer. Each model receives six decisions in 24 hours. Use the validation export to check 25 checkpoints, 30 decisions, assigned versions and the reference allocation. Compare the two smoke runs using matched agents. The same identity switches between Granite and Gemma, while the other four keep their assigned models. Interactions can affect every participant. One actor per model cannot establish comparative ability.
+
+A completed variant does not qualify the original GPT-OSS design. Review memory, elapsed time and decision validity before approving seven- or thirty-day trials.
 
 ## Evidence and limits
 

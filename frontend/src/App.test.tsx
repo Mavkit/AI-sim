@@ -226,3 +226,24 @@ it('separates verified benchmarks from current cold-start memory', async () => {
   expect(screen.getByText('needs provenance')).toBeTruthy()
   expect(post).not.toHaveBeenCalled()
 })
+
+it('shows independent benchmark status for the three international designs', async () => {
+  const row = { required: 2 ** 33, fits: true, problem: null }
+  const post = await dashboard({
+    study_checks: [{ ...row, name: 'gpt-oss:20b', problem: 'pending' }],
+    granite_checks: [{ ...row, name: 'granite3.3:8b' }],
+    gemma_checks: [{ ...row, name: 'gemma3:4b' }],
+  })
+  for (const [id, count, model] of [
+    ['002', 0, 'gpt-oss:20b'],
+    ['002B', 1, 'granite3.3:8b'],
+    ['002C', 1, 'gemma3:4b'],
+  ]) {
+    const summary = screen.getByText(
+      `Experiment ${id} · ${count} of 1 versions benchmarked`,
+    )
+    fireEvent.click(summary)
+    expect(summary.parentElement?.textContent).toContain(model)
+  }
+  expect(post).not.toHaveBeenCalled()
+})
