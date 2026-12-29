@@ -59,3 +59,16 @@ See the [three-arm two-model pilot](local-pilot.md) and [replay and matched-agen
 A subsequent custom one-day pilot used one Llama and one Qwen agent with four hours between decisions. It completed in 44.85 seconds with 12 accepted gathers and replay matched all 25 checkpoints. Both received six turns. Sampled model sizes reached 1,440.42 and 4,824.92 MiB respectively. Host swap readings reached 2,368.06 MiB. This pilot does not establish social differences or five-model stability.
 
 The initial serial estimate based on the two short benchmarks was 16 seconds. The measured pilot calls averaged 1,982 ms for Llama and 5,383 ms for Qwen including model loading. The revised estimator produced 45 seconds for a repeat using the same 12 observations. This is an in-sample calibration. Test predictive accuracy on independent repeats. Studies without matching history still use benchmark timings, which may substantially understate elapsed time.
+
+### Measured 002B and 002C pilots
+
+Both designs completed a 24-hour smoke test on an Apple M5 with 32 GiB unified memory using native Ollama. The [recorded measurements](../benchmarks/002bc-m5.json) cover the two new benchmarks, individual controls and both mixed runs. They use the pinned versions in the registry. Shared models had already passed their individual checks.
+
+| Design | Fifth model | Accepted probes | Probe goals | Mean probe latency | Mixed day elapsed |
+|---|---|---:|---:|---:|---:|
+| 002B | Granite 3.3 8B | 20/20 | 16/20 | 2,224 ms | 146.0 s |
+| 002C | Gemma 3 4B | 20/20 | 12/20 | 1,251 ms | 117.2 s |
+
+The two-hour controls each completed six actions. Granite gathered five times and moved once. Gemma gathered six times. Both mixed runs used world and assignment seed 41. Offline replay matched 25 checkpoints per world. All 30 decisions per world were accepted. Every recorded pressure sample was normal and host swap samples read zero. Samples cannot exclude transient peaks. The short-probe estimates of 59 and 53 seconds substantially underestimated elapsed time.
+
+Only one actor changed models. The Granite actor gathered five times and moved once, while its Gemma counterpart gathered six times. One shared Ministral actor also behaved differently. The remaining three actors kept the same action counts. Neither world contained a trade or gift. These runs verify execution and matching. A single seed, a shared environment and stochastic sampling limit behavioral conclusions.
