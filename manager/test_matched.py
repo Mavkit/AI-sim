@@ -106,3 +106,50 @@ def test_matching_across_crossover_and_mismatch(monkeypatch):
         (g["from"], g["to"], g["n"], g["mean_delta"]["inventory_change"])
         for g in result["transitions"]
     ] == [("one", "two", 2, 2), ("two", "one", 2, -2)]
+
+
+@pytest.mark.skipif(not os.getenv("TEST_DATABASE_URL"), reason="PostgreSQL required")
+def test_validation_uses_selected_checkpoint_and_handles_missing_samples(monkeypatch):
+    monkeypatch.setattr(trials, "DSN", os.environ["TEST_DATABASE_URL"])
+    monkeypatch.setattr(trials, "READONLY", True)
+    monkeypatch.setattr(
+        studies,
+        "qualify",
+        lambda names: ({n: n + "-pin" for n in names}, {n: 20 for n in names}),
+    )
+    study = studies.Study(template="002", groups={"one": 1, "two": 1}, duration_hours=5)
+    config, _ = studies.compile_study(study, server.BASE)[0]
+
+    class Fixed:
+        def decide(self, context, schema):
+            name = config.assignments[context["id"]]
+            return '{"action":"rest","summary":"private"}', {
+                "model": name,
+                "digest": name + "-pin",
+                "memory": None if name == "one" else 1234,
+                "attempts": 2,
+            }
+
+    with Store(trials.DSN) as db:
+        world = island(config)
+        spec = {"experiment": config.model_dump(), "version": trials.VERSION}
+        uid = db.create(spec, world.model_dump())
+        for _ in range(5):
+            world, events = advance(world, config, Fixed())
+            db.commit(uid, world.tick, world.model_dump(), events)
+        damaged = db.create(spec, island(config).model_dump())
+        db.commit(damaged, 1, world.model_dump(), [])
+    client = TestClient(server.app, base_url="http://127.0.0.1:8765")
+    url = f"/api/runs/{uid}/validation?end="
+    assert client.get(url + "6").status_code == 404
+    assert client.get(f"/api/runs/{damaged}/validation?end=1").status_code == 422
+    partial = client.get(url + "3").json()
+    assert partial["verified_checkpoints"] == 4 and not partial["duration_reached"]
+    assert partial["turns_per_agent"] == 1 and not partial["reference_allocation"]
+    assert partial["decisions"] == 2 and "private" not in str(partial)
+    full = client.get(url + "5").json()
+    assert full["duration_reached"] and full["decisions"] == 4
+    a, b = full["groups"]
+    assert a["peak_resident_bytes"] is None and a["resident_samples"] == 0
+    assert b["peak_resident_bytes"] == 1234 and b["resident_samples"] == 2
+    assert b["retries"] == 2 and b["accepted_actions"] == {"rest": 2}

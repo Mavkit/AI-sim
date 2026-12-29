@@ -15,8 +15,10 @@ from genesis.world import Record, Short
 
 from .comparison import compare
 from .matched import router as matched_router
+from .validation import router as validation_router
 
 router = APIRouter()
+router.include_router(validation_router)
 router.include_router(matched_router)
 REPORTS = Path(__file__).resolve().parents[1] / ".genesis" / "reports"
 
