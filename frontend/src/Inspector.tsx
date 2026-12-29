@@ -1,3 +1,4 @@
+import Evidence from './Evidence'
 import { useEffect, useId, useState } from 'react'
 import {
   ArrowRight,
@@ -774,7 +775,12 @@ function Detail({ id, revision }: { id: string; revision: number }) {
   if (result?.failed)
     return <small>Could not read the checkpoint. Refresh to retry.</small>
   if (!result?.data) return <small>Reading checkpoint…</small>
-  return <Trial snapshot={result.data} />
+  return (
+    <>
+      <Evidence id={id} tick={result.data.state.tick} />
+      <Trial snapshot={result.data} />
+    </>
+  )
 }
 
 function Runs() {

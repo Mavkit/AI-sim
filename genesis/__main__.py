@@ -45,7 +45,7 @@ def log(**fields):
 def main() -> int:
     parser = argparse.ArgumentParser(prog="genesis")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("run", "resume", "export"):
+    for name in ("run", "resume", "export", "fork", "replay"):
         sub = commands.add_parser(name)
         if name == "run":
             sub.add_argument(
@@ -54,7 +54,9 @@ def main() -> int:
             sub.add_argument("--model")
         else:
             sub.add_argument("run_id")
-        if name != "export":
+        if name == "fork":
+            sub.add_argument("--tick", type=int, required=True)
+        if name in {"run", "resume"}:
             sub.add_argument("--hours", type=int, default=1)
     args = parser.parse_args()
     if getattr(args, "hours", 1) < 1:
@@ -71,6 +73,18 @@ def main() -> int:
         else:
             run = args.run_id
             spec, state = db.load(run)
+            if args.command == "replay":
+                from .replay import verify
+
+                print(json.dumps(verify(db, run, VERSION)))
+                return 0
+            if args.command == "fork":
+                if spec["version"] != VERSION:
+                    raise ValueError("Fork requires the original runtime")
+                print(
+                    json.dumps({"run_id": db.fork(run, args.tick), "tick": args.tick})
+                )
+                return 0
             if args.command == "export":
                 print(
                     json.dumps({"id": run, "config": spec, "state": state})[:-1]

@@ -69,3 +69,16 @@ Each test session creates and removes a dedicated PostgreSQL schema. The test us
 ## Optional collective property
 
 Enable **Allow voluntary shared storehouses** in a new trial or set `"storehouses": true` in its JSON. The control condition leaves the option disabled. Eligible agents may propose, jointly construct, use or leave a storehouse. [Charter terms](docs/commons.md) specify voluntary entry, withdrawal privileges and material recovery. The fixed charter is one experimental mechanism. Neither proposals nor completed buildings are guaranteed.
+
+## Replay, restore and compare
+
+Expand **Inspect runs** and the research tools. Compare the selected run with another run or download [JSON, CSV and Markdown evidence](docs/reports.md). Browser reports and comparisons support up to 50,000 decisions per run to bound server memory. Use the streaming JSON CLI export for larger runs.
+
+Every hour is a snapshot. Fork a selected hour to restore it into an independent paused trial, including the configuration, original decision budget usage, prior events and parent reference. This physically copies the prefix, so storage scales with the selected hour. The parent stays unchanged. A fork of a completed hour at the limit cannot advance further. Create a fresh trial with another model to compare independent treatments.
+
+```sh
+docker compose run --rm -T lab replay RUN_UUID
+docker compose run --rm -T lab fork RUN_UUID --tick 1
+```
+
+Replay is offline. The verifier rebuilds the initial world and re-executes recorded decisions in order, including invalid actions, provider errors and cached plans. It checks every event and checkpoint. With record_responses enabled it re-parses the original returned text. Otherwise it uses saved proposals and reproduces malformed outcomes with invalid input. This verifies engine consistency, not model repeatability.

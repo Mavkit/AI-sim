@@ -212,3 +212,74 @@ async def watch(socket: WebSocket):
                 pass
     except (WebSocketDisconnect, OSError):
         return
+
+
+class Fork(Record):
+    tick: int = Field(ge=0, le=8760)
+
+
+@router.post("/api/runs/{uid}/fork")
+def fork(uid: UUID, request: Fork):
+    try:
+        with Store(DSN) as db:
+            spec, _ = db.load(str(uid))
+            if spec.get("version") != VERSION:
+                raise HTTPException(409, "Fork requires a compatible runtime")
+            return {"id": db.fork(str(uid), request.tick)}
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(404, "Checkpoint not found") from exc
+
+
+def evidence(uid: UUID):
+    try:
+        with Store(DSN, readonly=True) as db:
+            config, state = db.load(str(uid))
+            if "experiment" not in config:
+                raise KeyError(uid)
+            if state["decisions"] > 50000:
+                raise HTTPException(
+                    413, "Use the streaming CLI export for runs over 50000 decisions"
+                )
+            return (
+                config,
+                state,
+                [e for e in db.events(str(uid)) if e["tick"] <= state["tick"]],
+            )
+    except KeyError as exc:
+        raise HTTPException(404, "Unknown run") from exc
+
+
+@router.get("/api/runs/{uid}/metrics")
+def metrics(uid: UUID):
+    from genesis import report
+
+    _, state, events = evidence(uid)
+    return report.metrics(state, events)
+
+
+@router.get("/api/runs/{uid}/export/{kind}")
+def download(uid: UUID, kind: Literal["json", "csv", "markdown"]):
+    from fastapi.responses import Response
+
+    from genesis import report
+
+    config, state, events = evidence(uid)
+    if kind == "json":
+        text = report.json_export(str(uid), config, state, events)
+    elif kind == "csv":
+        text = report.csv_events(events)
+    else:
+        text = report.markdown(str(uid), config, state, events)
+    ext = "md" if kind == "markdown" else kind
+    return Response(
+        text,
+        media_type={
+            "json": "application/json",
+            "csv": "text/csv",
+            "markdown": "text/markdown",
+        }[kind],
+        headers={
+            "Content-Disposition": f'attachment; filename="{uid}.{ext}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )

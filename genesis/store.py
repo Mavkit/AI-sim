@@ -169,3 +169,43 @@ class Store:
             (UUID(run_id), state["tick"]),
         )
         return {"state": state, "events": list(reversed([row[0] for row in rows]))}
+
+    def fork(self, run_id: str, tick: int) -> str:
+        """Copy a committed prefix atomically. Never overwrite historical evidence."""
+        parent = UUID(run_id)
+        child = uuid4()
+        with self._db.transaction():
+            spec, current = self.load(run_id)
+            if not 0 <= tick <= current["tick"]:
+                raise ValueError("Unknown checkpoint")
+            spec["parent"] = {"id": str(parent), "tick": tick}
+            self._db.execute(
+                "INSERT INTO genesis_runs(id,config,latest_tick) VALUES (%s,%s,%s)",
+                (child, Jsonb(spec), tick),
+            )
+            copied = self._db.execute(
+                """INSERT INTO genesis_checkpoints(run_id,tick,state,recorded_at)
+                SELECT %s,tick,state,recorded_at FROM genesis_checkpoints WHERE run_id=%s AND tick<=%s""",
+                (child, parent, tick),
+            )
+            if copied.rowcount != tick + 1:
+                raise RuntimeError("Incomplete checkpoint history")
+            self._db.execute(
+                """INSERT INTO genesis_events(run_id,tick,ordinal,payload)
+                SELECT %s,tick,ordinal,payload FROM genesis_events WHERE run_id=%s AND tick<=%s""",
+                (child, parent, tick),
+            )
+        return str(child)
+
+    def history(
+        self, run_id: str, through: int
+    ) -> Iterator[tuple[int, dict, list[dict]]]:
+        with self._db.transaction(), self._db.cursor(name="genesis_history") as cursor:
+            cursor.execute(
+                """SELECT c.tick,c.state,coalesce((
+                SELECT jsonb_agg(e.payload ORDER BY e.ordinal) FROM genesis_events e
+                WHERE e.run_id=c.run_id AND e.tick=c.tick),'[]'::jsonb)
+                FROM genesis_checkpoints c WHERE c.run_id=%s AND c.tick<=%s ORDER BY c.tick""",
+                (UUID(run_id), through),
+            )
+            yield from cursor
