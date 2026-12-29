@@ -16,7 +16,7 @@ from time import monotonic
 import httpx
 from pydantic import ValidationError
 
-from genesis.engine import SCHEMA, Proposal, apply
+from genesis.engine import Proposal, apply, available
 from genesis.gateway import GatewayError, Ollama
 from genesis.world import Agent, Site, World, perceive
 
@@ -100,7 +100,7 @@ def benchmark(name: str) -> dict:
         context = perceive(world, "a001")
         start = monotonic()
         try:
-            raw, usage = model.decide(context, SCHEMA)
+            raw, usage = model.decide(context, available({**context, "reflect": False}))
         except GatewayError:
             continue
         finally:

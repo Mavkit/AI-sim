@@ -1,9 +1,14 @@
 """Serializable physical state and initial conditions."""
 
+import json
+from copy import deepcopy
 from random import Random
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from . import social
+from .memory import Memory
 
 Resource = Literal["food", "water", "wood"]
 Amount = Annotated[int, Field(ge=0, le=10**9)]
@@ -19,7 +24,27 @@ class Site(Record):
     stock: dict[Resource, Amount]
 
 
+Short = Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[^\x00-\x1f]+$")]
+
+
+class Profile(Record):
+    background: Short | None = None
+    values: list[Short] | None = Field(default=None, min_length=1, max_length=3)
+    ambition: Short | None = None
+    goal: Short | None = None
+    traits: dict[
+        Annotated[str, Field(pattern="^[a-z_]{1,24}$")],
+        Annotated[float, Field(ge=0, le=1)],
+    ] = Field(default_factory=dict, max_length=13)
+
+
 class Experiment(Record):
+    profiles: dict[str, Profile] = Field(default_factory=dict)
+    reflection_interval: int = Field(default=4, ge=1, le=100)
+    recall_limit: int = Field(default=4, ge=1, le=6)
+    react_to_messages: bool = True
+    max_tokens: int | None = Field(default=None, ge=4096)
+
     name: str = Field(min_length=1, max_length=120)
     hypothesis: str = Field(max_length=500)
     population: int = Field(ge=1, le=100)
@@ -37,8 +62,10 @@ class Experiment(Record):
 
     @model_validator(mode="after")
     def check_routes(self) -> Self:
-        if set(self.assignments) - {f"a{i + 1:03}" for i in range(self.population)}:
-            raise ValueError("Unknown agent assignment")
+        if (set(self.assignments) | set(self.profiles)) - {
+            f"a{i + 1:03}" for i in range(self.population)
+        }:
+            raise ValueError("Unknown agent assignment or profile")
         for name, site in self.sites.items():
             if name in site.routes or set(site.routes) - self.sites.keys():
                 raise ValueError("Routes must point to other existing sites")
@@ -46,6 +73,19 @@ class Experiment(Record):
 
 
 class Agent(Record):
+    background: str = ""
+    values: list[str] = Field(default_factory=list)
+    ambition: str = ""
+    plan: str = ""
+    reflections: list[str] = Field(default_factory=list)
+    memory: Memory = Field(default_factory=Memory)
+    bonds: dict[str, social.Bond] = Field(default_factory=dict)
+    offers: dict[str, social.Offer] = Field(default_factory=dict)
+    turns: int = 0
+    notified: bool = False
+    routine: Resource | None = None
+    frustration: int = 0
+
     name: str
     age: int
     skill: str
@@ -58,12 +98,16 @@ class Agent(Record):
     contacts: dict[str, int] = Field(default_factory=dict)
 
     def remember(self, event: dict) -> None:
+        self.memory.record(event, max([self.frustration, *self.needs.values()]))
+        if "from" in event:
+            self.notified = True
         self.memories = (self.memories + [event])[-6:]
 
 
 class World(Record):
     tick: int = 0
     decisions: int = 0
+    tokens: int = 0
     sites: dict[str, Site]
     agents: dict[str, Agent]
 
@@ -116,23 +160,91 @@ def island(config: Experiment) -> World:
             inventory={"food": 2, "water": 2, "wood": 0},
             needs={"food": 0, "water": 0},
         )
+    for actor, agent in agents.items():
+        personal = Random(f"{config.seed}:{actor}")
+        agent.background = f"Worked in {agent.skill} before reaching the island"
+        agent.values = personal.sample(
+            ["fairness", "independence", "security", "loyalty", "discovery"], 2
+        )
+        agent.ambition = personal.choice(
+            [
+                "Become self-sufficient",
+                "Build a lasting community",
+                "Understand the island",
+                "Master a new craft",
+            ]
+        )
+        agent.traits.update(
+            {
+                key: round(personal.random(), 2)
+                for key in (
+                    "extraversion",
+                    "risk_tolerance",
+                    "agreeableness",
+                    "conscientiousness",
+                    "openness",
+                    "emotional_stability",
+                    "cooperativeness",
+                    "competitiveness",
+                    "leadership",
+                )
+            }
+        )
+        if profile := config.profiles.get(actor):
+            agent.traits.update(profile.traits)
+            agent = agent.model_copy(
+                update=profile.model_dump(exclude_none=True, exclude={"traits"})
+            )
+            agents[actor] = agent
     return World(
         sites={k: v.model_copy(deep=True) for k, v in config.sites.items()},
         agents=agents,
     )
 
 
-def perceive(world: World, actor: str) -> dict:
+def perceive(world: World, actor: str, limit: int = 4) -> dict:
     agent = world.agents[actor]
-    return {
+    peers = {
+        k: a.name
+        for k, a in sorted(world.agents.items())
+        if k != actor and a.location == agent.location
+    }
+    # Rotate the visible group in crowds so every peer can eventually be seen.
+    ids = sorted(peers)
+    if len(ids) > 12:
+        offset = (agent.turns * 12) % len(ids)
+        ids = (ids[offset:] + ids[:offset])[:12]
+    identity = agent.model_dump(
+        exclude={
+            "bonds",
+            "offers",
+            "memory",
+            "contacts",
+            "memories",
+            "reflections",
+            "routine",
+            "notified",
+        }
+    )
+    identity["recent"] = deepcopy(agent.memories[-2:])
+    identity["reflections"] = agent.reflections[-2:]
+    recalled = agent.memory.recall(world.tick, agent.goal, agent.location, ids, limit)
+    context = {
         "hour": world.tick,
         "id": actor,
-        "self": agent.model_dump(),
+        "self": identity,
         "needs_scale": "0 satisfied, 100 urgent. Consume one unit to reduce a need by 50.",
         "site": world.sites[agent.location].model_dump(),
-        "peers": {
-            k: a.name
-            for k, a in sorted(world.agents.items())
-            if k != actor and a.location == agent.location
-        },
+        "peers": {k: peers[k] for k in ids},
+        "social": social.view(agent, ids, world.tick),
+        "recall": recalled,
     }
+    for entries, index in (
+        (recalled["episodes"], -1),
+        (recalled["observations"], -1),
+        (identity["reflections"], 0),
+        (identity["recent"], 0),
+    ):
+        while entries and len(json.dumps(context, ensure_ascii=False).encode()) > 5400:
+            entries.pop(index)
+    return context

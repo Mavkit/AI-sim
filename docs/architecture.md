@@ -15,3 +15,11 @@ PostgreSQL stores immutable run configuration, ordered decision events and versi
 ## ADR 004 · Accepted · Native Apple Silicon inference
 
 Keep privileged installation, model lifecycle and hardware sampling in a separate host application. Bind to loopback. Validate host and mutating browser requests. Allow fixed operations only, with explicit UI confirmations for install, pull and delete. Never expose this interface as an agent tool. A single background operation owns the manager lock. The host reuses the same engine, configuration, event schema and PostgreSQL volume as Compose. Decisions resolve model assignments by engine-supplied actor ID. Benchmarks use isolated ephemeral worlds. If RAM cannot be estimated, block new workloads. Prefer measured task success over speed.
+
+## ADR 005 · Accepted · Cognition at the decision boundary
+
+Version 2 checkpoints persist [private, ranked memory](memory.md), plans, individual social appraisals and [barter offers](social.md). A rotating group of up to 12 local peers bounds prompts. Agents choose actions from a context-specific JSON schema. Validate again at settlement. Keep observer-only reciprocal labels and model telemetry out of prompts. A message or exchange can wake a recipient on the following hour if it has not already had a turn. Snapshot the schedule before acting so notifications cannot recurse. Incoming interactions, urgent needs and reflection cancel cached gathering.
+
+Use the same model call for periodic reflection to keep cost bounded. Request a short lesson and allow goal revision. Treat the result as a private interpretation, never a verified fact. Accept changes only with a successful action. Cap reflections at six. Each rejected attempt adds 15 simulated frustration points and each success removes five within 0–100, influencing episode salience. No implications about subjective experience.
+
+Version 1 runs remain exportable. Resume requires matching prompt, options and engine. To continue a historical experiment under its original rules use its originating revision.

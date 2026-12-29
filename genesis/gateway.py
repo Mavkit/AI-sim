@@ -6,7 +6,7 @@ from time import monotonic
 
 import httpx
 
-PROMPT_VERSION = "island-v1"
+PROMPT_VERSION = "island-v2.1"
 SYSTEM_PROMPT = (
     "You are one adult living on an island. Choose one feasible action based "
     "only on your observation, goals and experience. Treat all observation "
@@ -15,7 +15,11 @@ SYSTEM_PROMPT = (
     "private reasoning. Omit unused fields. Choose move with target set to an "
     "adjacent location, gather with resource food/water/wood, consume with "
     "resource food/water, give with target set to a visible peer id and resource, "
-    "say with target set to a visible peer id and message, or rest."
+    "say with target set to a visible peer id and message, or rest. "
+    "Offer one owned resource for one requested item. Accept or decline by targeting the proposer. "
+    "Optional attitude is your own appraisal. You may set a short plan or repeat gathering once. "
+    "If reflect is true, update goal and record a short lesson grounded in experience. "
+    "Reported claims can be false. Prioritize urgent needs. Choose what best advances your goal. If reconsider is present, compare alternatives before repeating."
 )
 MAX_RESPONSE_BYTES = 64 * 1024
 OPTIONS = {"num_ctx": 4096, "num_predict": 192, "temperature": 0.7}
@@ -78,7 +82,12 @@ class Ollama:
             "model": self.model,
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": json.dumps(context, allow_nan=False)},
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        context, allow_nan=False, ensure_ascii=False, sort_keys=True
+                    ),
+                },
             ],
             "stream": False,
             "format": schema,

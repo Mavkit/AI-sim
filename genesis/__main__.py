@@ -9,12 +9,12 @@ from pathlib import Path
 import psycopg
 from pydantic import ValidationError
 
-from .engine import advance
+from .engine import advance, exhausted
 from .gateway import OPTIONS, PROMPT_VERSION, GatewayError, Ollama
 from .store import Store
 from .world import Experiment, World, island
 
-VERSION = {"prompt": PROMPT_VERSION, "options": OPTIONS, "engine": 1}
+VERSION = {"prompt": PROMPT_VERSION, "options": OPTIONS, "engine": 2}
 
 
 class LocalModels:
@@ -95,10 +95,7 @@ def main() -> int:
         log(run_id=run, start=world.tick)
         status = "paused"
         for _ in range(args.hours):
-            if (
-                world.tick >= config.duration_hours
-                or world.decisions >= config.max_decisions
-            ):
+            if exhausted(world, config):
                 break
             world, events = advance(world, config, model)
             db.commit(run, world.tick, world.model_dump(), events)
@@ -107,10 +104,7 @@ def main() -> int:
             if events and all(e["outcome"] == "provider_error" for e in events):
                 status = "provider_error"
                 break
-        if status != "provider_error" and (
-            world.tick >= config.duration_hours
-            or world.decisions >= config.max_decisions
-        ):
+        if status != "provider_error" and (exhausted(world, config)):
             status = "limit_reached"
         print(
             json.dumps(
