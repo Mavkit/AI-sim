@@ -1,0 +1,17 @@
+{
+  "name": "GENESIS Experiment 001 – The Island",
+  "hypothesis": "Will agents voluntarily share supplies when access differs?",
+  "population": 20,
+  "seed": 41,
+  "duration_hours": 8760,
+  "model": "qwen2.5:3b",
+  "decision_interval": 4,
+  "max_decisions": 100,
+  "timeout_seconds": 60,
+  "sites": {
+    "beach": {"routes":["forest","spring"], "stock":{"food":40,"wood":8}},
+    "forest": {"routes":["beach","fields"], "stock":{"wood":120,"food":20}},
+    "spring": {"routes":["beach","fields"], "stock":{"water":200}},
+    "fields": {"routes":["spring","forest"], "stock":{"food":100}}
+  }
+}

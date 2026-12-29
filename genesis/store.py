@@ -1,0 +1,120 @@
+"""Transactional, append-only simulation evidence and recovery points."""
+
+from collections.abc import Iterator
+from pathlib import Path
+from types import TracebackType
+from typing import Self
+from uuid import UUID, uuid4
+
+import psycopg
+from psycopg.types.json import Jsonb
+
+
+class StaleTickError(RuntimeError):
+    """The run cannot advance from the caller's checkpoint."""
+
+
+class Store:
+    def __init__(self, dsn: str) -> None:
+        self._dsn = dsn
+
+    def __enter__(self) -> Self:
+        self._db = psycopg.connect(self._dsn, autocommit=True)
+        try:
+            self._migrate()
+        except BaseException:
+            self._db.close()
+            raise
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self._db.close()
+
+    def _migrate(self) -> None:
+        directory = Path(__file__).with_name("migrations")
+        with self._db.transaction():
+            # Serialize first boot when independent runners start together.
+            self._db.execute(
+                "SELECT pg_advisory_xact_lock(hashtext('genesis.migrations'))"
+            )
+            self._db.execute(
+                "CREATE TABLE IF NOT EXISTS genesis_migrations (version text PRIMARY KEY)"
+            )
+            applied = {
+                row[0]
+                for row in self._db.execute("SELECT version FROM genesis_migrations")
+            }
+            migrations = sorted(directory.glob("*.sql"))
+            if not migrations or applied.difference(path.name for path in migrations):
+                raise RuntimeError("Missing or incompatible GENESIS migrations")
+            for path in migrations:
+                if path.name not in applied:
+                    self._db.execute(path.read_text(encoding="utf-8"))
+                    self._db.execute(
+                        "INSERT INTO genesis_migrations (version) VALUES (%s)",
+                        (path.name,),
+                    )
+
+    def create(self, config: dict, state: dict) -> str:
+        run = uuid4()
+        with self._db.transaction():
+            self._db.execute(
+                "INSERT INTO genesis_runs (id, config) VALUES (%s, %s)",
+                (run, Jsonb(config)),
+            )
+            self._checkpoint(run, 0, state)
+        return str(run)
+
+    def _checkpoint(self, run: UUID, tick: int, state: dict) -> None:
+        self._db.execute(
+            "INSERT INTO genesis_checkpoints (run_id, tick, state) VALUES (%s, %s, %s)",
+            (run, tick, Jsonb(state)),
+        )
+
+    def load(self, run_id: str) -> tuple[dict, dict]:
+        result = self._db.execute(
+            """SELECT r.config, c.state FROM genesis_runs r
+               JOIN genesis_checkpoints c ON c.run_id = r.id AND c.tick = r.latest_tick
+               WHERE r.id = %s""",
+            (UUID(run_id),),
+        ).fetchone()
+        if result is None:
+            raise KeyError(run_id)
+        return result[0], result[1]
+
+    def commit(self, run_id: str, tick: int, state: dict, events: list[dict]) -> None:
+        run = UUID(run_id)
+        with self._db.transaction(), self._db.cursor() as cursor:
+            # Concurrent writers must win this compare-and-set before appending.
+            cursor.execute(
+                "UPDATE genesis_runs SET latest_tick = %s WHERE id = %s AND latest_tick = %s",
+                (tick, run, tick - 1),
+            )
+            if cursor.rowcount != 1:
+                raise StaleTickError(f"Cannot advance run {run} to tick {tick}")
+            self._checkpoint(run, tick, state)
+            if events:
+                cursor.executemany(
+                    """INSERT INTO genesis_events (run_id, tick, ordinal, payload)
+                       VALUES (%s, %s, %s, %s)""",
+                    ((run, tick, i, Jsonb(event)) for i, event in enumerate(events)),
+                )
+
+    def events(self, run_id: str) -> Iterator[dict]:
+        run = UUID(run_id)
+        with self._db.transaction(), self._db.cursor(name="genesis_export") as cursor:
+            if not self._db.execute(
+                "SELECT 1 FROM genesis_runs WHERE id = %s", (run,)
+            ).fetchone():
+                raise KeyError(run_id)
+            cursor.execute(
+                "SELECT payload FROM genesis_events WHERE run_id = %s ORDER BY tick, ordinal",
+                (run,),
+            )
+            for (event,) in cursor:
+                yield event

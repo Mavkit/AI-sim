@@ -1,0 +1,6 @@
+*
+!requirements.txt
+!genesis/**
+!tests/**
+!experiments/**
+**/__pycache__

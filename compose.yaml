@@ -1,0 +1,30 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: genesis
+      POSTGRES_PASSWORD: genesis
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "genesis"]
+      interval: 2s
+      retries: 30
+  lab:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://genesis:genesis@db/genesis
+      TEST_DATABASE_URL: postgresql://genesis:genesis@db/genesis
+      OLLAMA_ENDPOINT: http://host.docker.internal:11434
+    volumes:
+      - ./experiments:/app/experiments:ro
+volumes:
+  data:
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${GENESIS_SUBNET:-10.236.73.0/24}
