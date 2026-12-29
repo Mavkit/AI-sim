@@ -47,11 +47,23 @@ def metrics(state: dict, events: list[dict]) -> dict[str, int | float]:
         else:
             counts["accepted"] += 1
             actions[event["proposal"]["action"]] += 1
+            counts["levies"] += int("levy" in event)
             counts["relationship_changes"] += int(bool(event.get("relationship")))
             counts["institutions_built"] += int(_built(event))
 
     return {
         "interventions": sum(e.get("source") == "researcher" for e in events),
+        "organizations": sum(
+            o.get("ratified_at") is not None
+            for o in state.get("organizations", {}).values()
+        ),
+        "treasury_units": sum(
+            sum(o["treasury"].values()) for o in state.get("organizations", {}).values()
+        ),
+        "motions": actions["motion"],
+        "votes": actions["support"] + actions["oppose"],
+        "disbursements": actions["disburse"],
+        "levies": counts["levies"],
         "tick": state["tick"],
         "population": len(agents),
         "inventory_units": sum(units),
@@ -122,13 +134,19 @@ def csv_events(events: list[dict]) -> str:
     )
     action = ("action", "target", "resource", "requested", "message", "summary")
     usage = ("model", "attempts", "input_tokens", "output_tokens", "latency_ms")
-    writer.writerow((*base, *action, *usage))
+    governance = ("organization", "kind", "title", "rule")
+    writer.writerow(
+        (*base, *action, *usage, *governance, "levy_recipient", "levy_units")
+    )
     for event in events:
         proposal = event.get("proposal") or {}
         exchange = event.get("exchange") or {}
         row = [event.get(k) for k in base]
         row.extend(exchange.get(k, proposal.get(k)) for k in action)
         row.extend((event.get("usage") or {}).get(k) for k in usage)
+        row.extend(proposal.get(k) for k in governance)
+        levy = event.get("levy", {})
+        row.extend([levy.get("organization"), levy.get("units")])
         writer.writerow(map(_cell, row))
     return output.getvalue()
 
@@ -152,6 +170,8 @@ def markdown(run_id: str, config: dict, state: dict, events: list[dict]) -> str:
         "",
         "## Observed facts",
         "",
+        f"Ratified organizations at this checkpoint · {m['organizations']}. Treasury units · {m['treasury_units']}.",
+        "",
         f"Checkpoint at hour {m['tick']} contains {m['population']} agents and {m['active_institutions']} active storehouses.",
         f"Personal inventories total {m['inventory_units']} units. Inventory Gini is {m['inventory_gini']:.4f}.",
         "Each item counts equally. This measure excludes common property and ignores differences in value. Empty or all-zero holdings score zero.",
@@ -172,6 +192,10 @@ def markdown(run_id: str, config: dict, state: dict, events: list[dict]) -> str:
         examples.setdefault("first", event)
         if event["outcome"] == "accepted":
             examples.setdefault(event["proposal"]["action"], event)
+            if event["proposal"]["action"] in {"support", "oppose"}:
+                examples.setdefault("ballot", event)
+            if event.get("levy"):
+                examples.setdefault("levy_collected", event)
             if _built(event):
                 examples.setdefault("built", event)
             if event.get("relationship"):
@@ -186,6 +210,10 @@ def markdown(run_id: str, config: dict, state: dict, events: list[dict]) -> str:
             ["First recorded example for each nonzero category follows the count.", ""]
         )
         for key, metric, label in (
+            ("motion", "motions", "Motions"),
+            ("ballot", "votes", "Ballots"),
+            ("levy_collected", "levies", "Levies collected"),
+            ("disburse", "disbursements", "Treasury payments"),
             ("say", "messages", "Messages"),
             ("offer", "offers", "Offers"),
             ("accept", "trades", "Completed trades"),

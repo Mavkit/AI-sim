@@ -6,7 +6,7 @@ from typing import Literal, Protocol, Self
 
 from pydantic import Field, ValidationError, model_validator
 
-from . import commons, social
+from . import commons, governance, social
 from .gateway import OPTIONS, GatewayError
 from .world import Experiment, Record, Resource, World, perceive
 
@@ -31,7 +31,22 @@ class Proposal(Record):
         "exit",
         "deposit",
         "withdraw",
+        "found",
+        "enlist",
+        "resign",
+        "motion",
+        "support",
+        "oppose",
+        "contribute",
+        "disburse",
     ]
+    organization: str | None = Field(default=None, pattern=r"^a[0-9]{3}$")
+    kind: Literal["club", "enterprise", "council"] | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=40)
+    rule: (
+        Literal["majority", "unanimity", "levy", "repeal", "elect", "recall", "grant"]
+        | None
+    ) = None
     plan: str | None = Field(default=None, min_length=1, max_length=100)
     goal: str | None = Field(default=None, min_length=1, max_length=100)
     reflection: str | None = Field(default=None, min_length=1, max_length=140)
@@ -48,6 +63,14 @@ class Proposal(Record):
         expected = {
             "move": {"target"},
             "rest": set(),
+            "found": {"title", "kind", "rule"},
+            "enlist": {"organization"},
+            "resign": {"organization"},
+            "motion": {"organization", "rule"},
+            "support": {"organization"},
+            "oppose": {"organization"},
+            "contribute": {"organization", "resource"},
+            "disburse": {"organization", "target", "resource"},
             "propose": set(),
             "join": set(),
             "exit": set(),
@@ -61,6 +84,15 @@ class Proposal(Record):
             "give": {"resource", "target"},
             "say": {"target", "message"},
         }
+        if self.action == "found" and self.rule not in {"majority", "unanimity"}:
+            raise ValueError("Founding requires a voting procedure")
+        if self.action == "motion":
+            if self.rule is None:
+                raise ValueError("Unknown motion")
+            if self.rule in {"levy", "grant"}:
+                expected["motion"].add("resource")
+            if self.rule in {"elect", "grant"}:
+                expected["motion"].add("target")
         if (
             self.model_dump(exclude_none=True).keys()
             - {"action", "summary", "goal", "plan", "reflection", "repeat", "attitude"}
@@ -72,6 +104,7 @@ class Proposal(Record):
         if self.repeat and self.action != "gather":
             raise ValueError("Only gathering can repeat")
         for text in (
+            self.title,
             self.message,
             self.summary,
             self.target,
@@ -84,12 +117,22 @@ class Proposal(Record):
         return self
 
 
+GOVERNANCE = {
+    "found",
+    "enlist",
+    "resign",
+    "motion",
+    "support",
+    "oppose",
+    "contribute",
+    "disburse",
+}
 COMMONS = {"propose", "join", "exit", "deposit", "withdraw"}
 SOCIAL = {"give", "say", "offer", "accept", "decline"}
 SCHEMA = Proposal.model_json_schema()
 
 
-def apply(world: World, actor: str, p: Proposal) -> str:
+def apply(world: World, actor: str, p: Proposal, *, audit: dict | None = None) -> str:
     agent = world.agents[actor]
     site = world.sites[agent.location]
     item = p.resource
@@ -103,12 +146,22 @@ def apply(world: World, actor: str, p: Proposal) -> str:
             return "unavailable"
         site.stock[item] -= 1
         agent.inventory[item] += 1
+        if world.institutions:
+            recipient = governance.collect(world, actor, item)
+            if recipient and audit is not None:
+                audit["levy"] = {
+                    "organization": recipient,
+                    "resource": item,
+                    "units": 1,
+                }
     elif p.action == "consume":
         assert item is not None
         if item not in agent.needs or not agent.inventory[item]:
             return "cannot_consume"
         agent.inventory[item] -= 1
         agent.needs[item] = max(0, agent.needs[item] - 50)
+    elif p.action in GOVERNANCE:
+        return governance.apply(world, actor, p) if world.institutions else "disabled"
     elif p.action in COMMONS:
         return commons.apply(world, actor, p) if world.storehouses else "disabled"
     elif p.action in SOCIAL:
@@ -150,7 +203,10 @@ def available(context: dict) -> dict:
             else:
                 choices[operation] = {}
     variants = []
-    for action, fields in choices.items():
+    alternatives = list(choices.items())
+    if "organizations" in context:
+        alternatives.extend(governance.choices(context))
+    for action, fields in alternatives:
         if any(v == [] for v in fields.values()):
             continue
         props = {
@@ -161,7 +217,11 @@ def available(context: dict) -> dict:
             props[key] = (
                 {"enum": values}
                 if values
-                else {"type": "string", "minLength": 1, "maxLength": 200}
+                else {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40 if key == "title" else 200,
+                }
             )
         required = list(props)
         if action in SOCIAL:
@@ -247,7 +307,11 @@ def take_turn(world: World, config: Experiment, actor: str, provider: Provider) 
             exclude_none=True, exclude_defaults=True
         )
         peer = proposal.target if proposal.action in SOCIAL else None
-        if peer and peer not in context["peers"]:
+        if proposal.organization and proposal.organization not in {
+            o["id"] for o in context.get("organizations", [])
+        }:
+            event["outcome"] = "unknown_organization"
+        elif peer and peer not in context["peers"]:
             event["outcome"] = "invalid_recipient"
         elif (
             proposal.action in {"accept", "decline"}
@@ -266,7 +330,14 @@ def take_turn(world: World, config: Experiment, actor: str, provider: Provider) 
                 event["institution_before"] = (
                     previous.model_dump() if previous else None
                 )
-            event["outcome"] = apply(world, actor, proposal)
+            if proposal.action in GOVERNANCE and world.institutions:
+                org_id = proposal.organization or actor
+                prior = world.organizations.get(org_id)
+                event["organization_before"] = prior.model_dump() if prior else None
+            event["outcome"] = apply(world, actor, proposal, audit=event)
+            if "organization_before" in event:
+                active = world.organizations.get(org_id)
+                event["organization_after"] = active.model_dump() if active else None
             if "institution_before" in event:
                 current = world.commons.get(agent.location)
                 event["institution_after"] = current.model_dump() if current else None
@@ -323,6 +394,8 @@ def advance(
     world = current.model_copy(deep=True)
     world.tick += 1
     events = []
+    if world.institutions:
+        events.extend(governance.expire(world))
     for change in config.interventions:
         if change.tick == world.tick:
             stock = world.sites[change.location].stock
