@@ -79,6 +79,15 @@ const panels: Record<string, string[]> = {
     'plans',
     'reflections',
   ],
+  Benchmarks: [
+    'probe_goals',
+    'probe_planning',
+    'probe_memory',
+    'probe_negotiation',
+    'probe_recovery',
+    'probe_personality',
+    'probe_social',
+  ],
   Inference: [
     'model_calls',
     'failures',
@@ -332,10 +341,20 @@ function Panel({ id, tick }: { id: string; tick: number }) {
         After hour {data.start} through {data.end} · {data.elapsed_seconds} s
         including pauses · {data.people.length} agents
       </small>
+      {panel === 'Benchmarks' && (
+        <small>
+          Fraction of standardized challenges passed before launch. These
+          results stay fixed across simulation periods.
+        </small>
+      )}
       {data.groups.length ? (
         <div className="cmp-scroll" tabIndex={0}>
           <table>
-            <caption>Model means per agent, including inactive members</caption>
+            <caption>
+              {panel === 'Benchmarks'
+                ? 'Model benchmark at creation'
+                : 'Model means per agent, including inactive members'}
+            </caption>
             <thead>
               <tr>
                 <th>Model</th>

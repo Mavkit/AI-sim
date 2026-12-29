@@ -108,3 +108,7 @@ Elected enterprise leaders can [hire workers and sell from the treasury](docs/en
 [Scenario guide](docs/templates.md) covers five additional worlds, controlled comparisons and the optional action menu.
 
 [Optional headless adapters](docs/providers.md) support structured OpenAI-compatible and Anthropic requests under explicit operator configuration. External use requires separate approval, credentials, a spending limit and an invocation flag. The dashboard stays on native Ollama.
+
+## International Island studies
+
+Open **New trial → International studies** for the five matched designs and a five-agent smoke test. Check the [model prerequisites](docs/models.md) and [study runbook](docs/international.md) first. The manager previews assignments and a measured runtime estimate before creating paused runs. Select **Inspect runs → Compare model groups** for [period measurements and local commentary](docs/comparison.md). See [scheduling and benchmark results](docs/scheduling.md) for memory safeguards and current validation limits.

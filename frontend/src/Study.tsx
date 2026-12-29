@@ -48,7 +48,13 @@ export default function Study({
     e.preventDefault()
     if (busy || blocked) return
     if (review) {
-      create(review.body)
+      create({
+        ...review.body,
+        reviewed_versions: Object.assign(
+          {},
+          ...review.arms.map((arm) => arm.versions),
+        ),
+      })
       return
     }
     const data = new FormData(e.currentTarget)

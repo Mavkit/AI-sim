@@ -39,6 +39,19 @@ def measure(uid: UUID, start: int, end: int, dsn: str | None = None, **filters):
             elapsed,
             **filters,
         )
+    for group in data["groups"]:
+        score = spec.get("benchmarks", {}).get(group["model"], {})
+        metrics = group["metrics"]
+        metrics["probe_goals"] = score.get("quality")
+        for key in (
+            "planning",
+            "memory",
+            "negotiation",
+            "recovery",
+            "personality",
+            "social",
+        ):
+            metrics["probe_" + key] = score.get("probes", {}).get(key)
     return {
         "id": str(uid),
         "filters": filters,

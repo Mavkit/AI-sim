@@ -151,3 +151,46 @@ def test_study_launch_pause_export_replay(monkeypatch, measured):
     assert len(client.get(f"/api/runs/{one}/comparison?end=2").json()["groups"]) == 2
     with Store(trials.DSN, readonly=True) as db:
         assert verify(db, one, trials.VERSION)["decisions"] == 8
+
+
+def test_local_only_and_reviewed_versions(measured):
+    from genesis.__main__ import LocalModels
+
+    with pytest.raises(RuntimeError, match="changed"):
+        studies.compile_study(
+            measured.model_copy(update={"reviewed_versions": {"test-a": "different"}}),
+            server.BASE,
+        )
+    config = studies.compile_study(measured, server.BASE)[0][0]
+    config.assignments["a001"] = "provider:unapproved"
+    with pytest.raises(ValueError, match="native Ollama"):
+        LocalModels(config, allow_external=True)
+
+
+@pytest.mark.parametrize(
+    ("template", "hours", "actors"),
+    [("smoke", 24, 5), ("002", 168, 20), ("002", 720, 20)],
+)
+def test_synthetic_equal_turns_across_restarts(measured, template, hours, actors):
+    request = studies.Study(template=template, duration_hours=hours)
+    config, _ = studies.compile_study(request, server.BASE)[0]
+    world = island(config)
+
+    class Fixed:
+        def decide(self, context, schema):
+            return '{"action":"rest","summary":"Wait"}', {
+                "model": config.assignments[context["id"]]
+            }
+
+    while not exhausted(world, config):
+        world, events = advance(world, config, Fixed())
+        if events:
+            assert len(events) == actors
+            assert (
+                Counter(e["usage"]["model"] for e in events)
+                == studies.TEMPLATES[template][1]
+            )
+        if world.tick % 24 == 0:
+            world = World.model_validate_json(world.model_dump_json())
+    assert {a.turns for a in world.agents.values()} == {hours // 4}
+    assert world.tick == hours

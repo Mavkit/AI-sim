@@ -172,6 +172,7 @@ def create(body: Trial | studies.Study):
                 arms = studies.compile_study(body, BASE)
             except (ValueError, RuntimeError) as exc:
                 raise HTTPException(422, str(exc)) from exc
+            scores = settings().get("benchmarks", {})
             start_db()
             with Store(DSN) as db, db.transaction():
                 ids = [
@@ -180,6 +181,11 @@ def create(body: Trial | studies.Study):
                             "version": VERSION,
                             "experiment": config.model_dump(),
                             "estimated_seconds": seconds,
+                            "benchmarks": {
+                                k: scores[k]
+                                for k in config.model_digests
+                                if k in scores
+                            },
                         },
                         island(config).model_dump(),
                     )

@@ -1,0 +1,42 @@
+# International Island studies
+
+## Running a study
+
+1. Start the native manager from the project root as described in the [README](../README.md). Use native macOS Ollama and the existing PostgreSQL service. Keep the manager bound to loopback. Use one writer per run.
+2. Review [model identities, licenses and the Munin blocker](models.md). Install approved artifacts individually. Run **Benchmark** for every selected local revision, including a separate observer if enabled. The repeated probe must have a positive measured response time and at least one accepted decision. This minimum verifies basic operation only. Inspect failure rates, goal results and memory before interpreting any run.
+3. Choose **New trial → International studies**. Select the design, edit model tags and counts, and choose a duration. Use the seed and inference controls to set the world seed, independent assignment seed, language, decision interval, context, concurrency, memory and token caps. Set a local stopping time if needed. The default is English, one decision per adult every four hours and serial local inference. The maximum run length is 8,760 virtual hours.
+4. **Check models and estimate** validates installed digests and benchmark evidence. Expand each estimate to inspect the assignment list. Changing inputs requires another preview. The estimate sums measured mean wall latencies for the planned calls. Actual time varies with context, model loads, memory pressure, parallelism and observer work. A deadline can interrupt a round. Requests in flight may finish after it. The deadline is absolute and preserved on resume.
+5. **Create paused study** records independent worlds. Select one, then step, start or pause it with the existing controls. Start each arm separately. The manager advances as quickly as the scheduler permits. For headless execution use the native environment and the same database with `python -m genesis resume RUN_ID --hours 24`. Resume only after the previous writer has stopped. The CLI also supports replay, export and fork. No study accepts a provider alias, even with external permissions enabled.
+6. Inspect the [model comparison](comparison.md). Save comparison JSON alongside the complete run export, including private histories. The **Benchmarks** panel shows fixed preflight scores for goals, memory, personality, social reasoning, planning, negotiation and recovery. These are separate from observed behavior. Use the existing evidence tools to compare runs, branch at a checkpoint, schedule a stock change and export evidence. Preserve the original run ID and compare identical windows.
+
+## Designs
+
+| Design | Default worlds |
+|---|---|
+|001 Baseline|One with twenty GPT-OSS 20B agents|
+|002 International|One with four agents each for Llama 3.2 1B, Qwen3 8B, Ministral 3 8B, Munin Ministral 8B and GPT-OSS 20B|
+|003 European|One with ten agents each for Ministral and Munin|
+|004 Parallel|Five homogeneous worlds of twenty each. Each model receives the sum of all group counts in its own world.|
+|005 Crossover|The same allocation as 002 and a second arm with every person switched. A majority group would prevent complete crossover.|
+|Smoke|One day with one agent per model|
+
+Use the same world seed across arms. Assignment shuffling uses a separate random stream. In crossover the second allocation rotates the shuffled assignments by the largest group size. Repeat across assignment seeds to vary pairings. The research group, model tag, country, parameter count and hypothesis stay outside the prompt. Pretraining, model self-identification and conversation may still reveal identity.
+
+Every adult starts on the same beach with two food and two water units, basic survival information, independent memory and no predefined affiliations. Natural supplies are finite. Urgency saturates at 100 in the existing needs model. Long periods after depletion measure behavior under scarcity. They cannot establish mortality or long-term ecological viability.
+
+Study worlds permit voluntary invitations between local adults. An invitation names a proposed relationship or practice and terms. A different adult must agree on a later turn within 48 hours. Either party may leave independently. Romance, marriage, chosen family, alliances, truces, beliefs, traditions and commodity currency conventions are bilateral agreements. No action mandates affection, creates children, mints money or overrides inventories, charter rules or barter. A truce does not erase private appraisals.
+
+## Evidence and limits
+
+Enable a benchmarked local observer by entering its exact tag. GPT-OSS 20B is the suggested initial candidate if memory and benchmarks permit. The default keeps automatic commentary off. Scheduled reports cover completed days and the full final interval. Failed analysis can be retried separately. Check every interpretation against the cited measurements and raw events. Do not equate simulated emotions with consciousness or use developer country as an explanation.
+
+Compare multiple seeds and matched controls. Record personality, skills, language, location, prompt and protocol versions, quantization, architecture, training lineage, reasoning level and context. Pair environmental branches with an unchanged control. Report missing calls, exposure time, population and uncertainty. A comparison between the two Ministral derivatives is confounded by different training and possibly different conversion methods. A single run cannot establish superiority. Free-form goal achievement, originality, motivation and business profits without common prices require a separate scoring protocol.
+
+The Outsider and The Rivals remain design records only. Future activation requires explicit approval and spending limits through the [provider safeguards](providers.md). No remote model identifiers or additional privileges are assumed.
+
+## Rollout evidence
+
+- Stage 1 and part of stage 2 passed for Llama on the M5. See [measured results](scheduling.md). A second independent 20-call validation achieved 20 accepted actions, five immediate goals, 656.26 ms average latency and 48.63 ms to first content. A three-agent two-hour manager trial with that local model also acting separately as observer took 11.44 seconds including reporting. All six decisions settled, replay matched three checkpoints, comparison returned three participants and the scheduled observer report was retrievable. This used disposable PostgreSQL and temporary manager settings. Citation checks do not establish narrative accuracy.
+- Qwen, Ministral and GPT-OSS require approved installation. GPT-OSS also needs more free host memory at the measured preflight. Munin requires conversion validation. No alternate model was substituted.
+- Automated fixed-response simulations cover the five-agent day and the twenty-agent seven- and thirty-day schedules with daily checkpoint reloads. These test allocation and fairness only. Live stages 3–5 and the first genuine international comparative report remain blocked until all five models qualify. Run each model alone before the mixed day, then review stability and measured elapsed time before progressing.
+- Stage 6 supports 90 and 365 days. Obtain approval before starting an extended run. Budget storage for hourly checkpoints, retained responses and PostgreSQL overhead separately from downloaded weights.

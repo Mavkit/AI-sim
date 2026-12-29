@@ -36,6 +36,7 @@ class Study(Record):
     groups: dict[Model, Annotated[int, Field(ge=1, le=100)]] | None = Field(
         default=None, min_length=1, max_length=20
     )
+    reviewed_versions: dict[Model, Short] | None = Field(default=None, max_length=21)
     seed: Seed = 41
     assignment_seed: Seed = 41
     language: Short = "English"
@@ -87,6 +88,11 @@ def qualify(names: set[str]) -> tuple[dict[str, str], dict[str, float]]:
     latency = {}
     problems = []
     for name in sorted(names):
+        if name.startswith("provider:"):
+            problems.append(
+                f"{name} is reserved for provider aliases. Use a local Ollama tag"
+            )
+            continue
         row = installed.get(name, {})
         digest = row.get("digest")
         stats = data.get("benchmarks", {}).get(name, {})
@@ -121,15 +127,23 @@ def compile_study(request: Study, base: Experiment):
     if request.observer_model:
         names.add(request.observer_model)
     digests, latency = qualify(names)
+    if request.reviewed_versions is not None and digests != request.reviewed_versions:
+        raise RuntimeError(
+            "A model changed. Check the revised versions before creating this study."
+        )
     output = []
     for i, arm in enumerate(arms, 1):
         label = TEMPLATES[request.template][0]
+        if request.groups and request.groups != TEMPLATES[request.template][1]:
+            label += " · custom"
         counts = Counter(arm.values())
         rounds = ceil(request.duration_hours / request.decision_interval)
         estimate = ceil(
             rounds * sum(latency[name] * n for name, n in counts.items()) / 1000
         )
-        options = request.model_dump(exclude={"groups", "template"})
+        options = request.model_dump(
+            exclude={"groups", "template", "reviewed_versions"}
+        )
         config = Experiment.model_validate(
             {
                 **base.model_dump(),
