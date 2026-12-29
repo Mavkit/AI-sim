@@ -411,3 +411,25 @@ progress {
     margin: 0;
   }
 }
+
+.study-checks {
+  margin: 16px 0;
+}
+.study-checks summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.study-checks > div {
+  display: grid;
+  grid-template-columns: 1fr 1.5fr 1fr;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid var(--edge);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .study-checks > div {
+    grid-template-columns: 1fr;
+  }
+}

@@ -82,7 +82,7 @@ def _validate(host, loaded, digests):
 
 
 class CapacityError(RuntimeError):
-    pass
+    """The configured context cannot fit in the currently available memory."""
 
 
 def _capacity(
@@ -169,6 +169,28 @@ class Scheduler:
             self.peaks.get(name, 0),
         )
 
+    def _admit(self, name, loaded, released):
+        try:
+            return self._capacity(name, _inventory(), loaded), loaded
+        except CapacityError:
+            # Ollama can report only a fraction of a mapped model's memory.
+            # Check again from cold without relaxing any admission limits.
+            if name in loaded:
+                _unload(name)
+            elif not released:
+                raise
+            for _ in range(5):
+                sleep(0.5)
+                if self.config.deadline and time() >= self.config.deadline:
+                    raise RuntimeError("Study deadline reached.") from None
+                loaded = _resident()
+                if name not in loaded:
+                    try:
+                        return self._capacity(name, _inventory(), loaded), loaded
+                    except CapacityError:
+                        continue
+            raise
+
     @exclusive_inference()
     def release(self):
         if self.previous and self.previous in _resident():
@@ -214,10 +236,11 @@ class Scheduler:
             )
 
         for name in sorted(groups, key=priority):
-            switched = False
-            if self.previous and self.previous != name and self.previous in loaded:
+            released = bool(
+                self.previous and self.previous != name and self.previous in loaded
+            )
+            if released:
                 _unload(self.previous)
-                switched = True
                 loaded = _resident()
             self.previous = name
             indices = groups[name]
@@ -228,18 +251,8 @@ class Scheduler:
                     )
                 if config.deadline and time() >= config.deadline:
                     raise RuntimeError("Study deadline reached.")
-                try:
-                    width = self._capacity(name, _inventory(), loaded)
-                except CapacityError:
-                    if not config.geography or not switched:
-                        raise
-                    # Ollama may acknowledge an unload before macOS reclaims RAM.
-                    # Recheck all pressure, swap, model and cap gates on retry.
-                    switched = False
-                    sleep(1)
-                    loaded = _resident()
-                    continue
-                switched = False
+                width, loaded = self._admit(name, loaded, released)
+                released = False
                 # Warm up serially, then size parallel waves from the measured footprint.
                 if name not in loaded:
                     width = 1

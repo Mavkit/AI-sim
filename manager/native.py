@@ -155,6 +155,11 @@ def _pressure() -> dict:
     }
 
 
+def session_memory(size: int) -> int:
+    """Conservative estimate for one 4k context, excluding the OS reserve."""
+    return (size * 5 + 3) // 4 + 2 * GIB
+
+
 def inventory() -> dict:
     host = _hardware()
     available = min(host["ram"], _available())
@@ -167,7 +172,7 @@ def inventory() -> dict:
 
     def describe(name: str, size: int) -> dict:
         # Heuristic for a single 4k-context session. Leave additional OS headroom.
-        required = (size * 5 + 3) // 4 + 2 * GIB
+        required = session_memory(size)
         row = models.get(name, {})
         details = row.get("details") or {}
         return {

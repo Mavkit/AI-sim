@@ -212,3 +212,17 @@ it('assigns models beyond the Island population without blocking quick start', a
     ),
   )
 })
+
+it('separates verified benchmarks from current cold-start memory', async () => {
+  const post = await dashboard({
+    study_checks: [
+      { name: 'one', problem: null, required: 5 * 2 ** 30, fits: false },
+      { name: 'two', problem: 'needs provenance', required: null, fits: null },
+    ],
+  })
+  fireEvent.click(screen.getByText(/1 of 2 versions benchmarked/))
+  expect(screen.getByText(/5.0 GiB · Wait for headroom/)).toBeTruthy()
+  expect(screen.getByText('Size pending conversion')).toBeTruthy()
+  expect(screen.getByText('needs provenance')).toBeTruthy()
+  expect(post).not.toHaveBeenCalled()
+})

@@ -105,8 +105,11 @@ def allocations(request: Study) -> list[dict[str, str]]:
 def qualify(names: set[str]) -> tuple[dict[str, str], dict[str, float]]:
     from .server import settings
 
-    data = settings()
-    installed = {row["name"]: row for row in native.inventory()["models"]}
+    return _qualify(names, native.inventory(), settings())
+
+
+def _qualify(names, host, data):
+    installed = {row["name"]: row for row in host["models"]}
     digests = {}
     latency = {}
     problems = []
@@ -204,3 +207,35 @@ def compile_study(request: Study, base: Experiment):
         )
         output.append((config, estimate))
     return output
+
+
+def checklist(host: dict, data: dict) -> list[dict]:
+    """Read the existing status snapshot only. Never load or switch models."""
+    installed = {row["name"]: row for row in host["models"]}
+    checks = []
+    for name in INTERNATIONAL:
+        problem = None
+        if not host.get("running"):
+            problem = "Start local Ollama to check this model"
+        else:
+            try:
+                _qualify({name}, host, data)
+            except RuntimeError as exc:
+                problem = str(exc).removeprefix(name + " ")
+        # Munin's published size describes the source, not the local GGUF.
+        size = installed.get(name, {}).get("size")
+        if not size and name != MUNIN:
+            size = REGISTRY[name]["size"]
+        required = native.session_memory(size) + 2 * native.GIB if size else None
+        fits = None
+        if (
+            required
+            and host.get("available")
+            and host.get("pressure") is not None
+            and host.get("swap_used") is not None
+        ):
+            fits = host["pressure"] == 1 and host["available"] >= required
+        checks.append(
+            {"name": name, "problem": problem, "required": required, "fits": fits}
+        )
+    return checks
