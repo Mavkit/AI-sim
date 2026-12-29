@@ -246,3 +246,27 @@ def test_dashboard_rejects_provider_aliases():
         server.guard_models(
             server.BASE.model_copy(update={"assignments": {"a001": "provider:alias"}})
         )
+
+
+@pytest.mark.skipif(not os.getenv("TEST_DATABASE_URL"), reason="PostgreSQL required")
+def test_smallville_overrides(client, monkeypatch):
+    monkeypatch.setattr(trials, "DSN", os.environ["TEST_DATABASE_URL"])
+    monkeypatch.setattr(
+        server,
+        "settings",
+        lambda: {
+            "default_model": "local",
+            "assignments": {"a025": "second", "a026": "third"},
+        },
+    )
+    uid = client.post(
+        "/api/trials",
+        json={
+            **payload,
+            "template": "smallville",
+            "population": 25,
+            "institutions": True,
+        },
+    ).json()["id"]
+    with trials.Store(trials.DSN, readonly=True) as db:
+        assert db.load(uid)[0]["experiment"]["assignments"] == {"a025": "second"}

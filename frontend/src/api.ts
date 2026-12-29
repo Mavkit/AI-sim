@@ -27,6 +27,7 @@ export type Status = {
   default_model: string
   assignments: Record<string, string>
   agents: string[]
+  assignment_slots?: string[]
   benchmarks: Record<string, Benchmark>
   recommended: string | null
   job: {
