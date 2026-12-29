@@ -1,0 +1,130 @@
+// @vitest-environment jsdom
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import App from './App'
+import type { Status } from './api'
+
+const local = { name: 'alpha', size: 2 ** 30, required: 2 ** 31, safe: true }
+const other = { ...local, name: 'beta' }
+const host: Status = {
+  os: 'macOS',
+  cpu: 'Apple',
+  apple_silicon: true,
+  gpu: 'M',
+  ram: 2 ** 35,
+  available: 2 ** 34,
+  running: true,
+  installed: true,
+  default_model: 'alpha',
+  agents: ['Ada', 'Sam'],
+  assignments: {},
+  benchmarks: {},
+  catalog: [local, other],
+  models: [local],
+  recommended: null,
+  job: null,
+}
+
+async function dashboard(changes: Partial<Status> = {}) {
+  const post = vi.fn()
+  vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+    if (url === '/api/status') return Response.json({ ...host, ...changes })
+    post(url, options)
+    return Response.json({ ok: true })
+  })
+  render(<App />)
+  await screen.findByText('The Island')
+  return post
+}
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+it.each([
+  ['Install', 'install', { installed: false, running: false, models: [] }, {}],
+  ['Delete alpha', 'delete', {}, { name: 'alpha' }],
+  ['Download', 'pull', { models: [] }, { name: 'alpha' }],
+] satisfies [string, string, Partial<Status>, Record<string, string>][])(
+  'requires confirmation before %s',
+  async (name, command, state, params) => {
+    const post = await dashboard({ ...state, catalog: [local] })
+    const confirm = vi
+      .spyOn(window, 'confirm')
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(true)
+    const button = screen.getByRole('button', { name })
+    fireEvent.click(button)
+    expect(post).not.toHaveBeenCalled()
+    fireEvent.click(button)
+    expect(confirm).toHaveBeenCalledTimes(2)
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        '/api/' + command,
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify(params),
+          headers: expect.objectContaining({ 'X-Genesis': '1' }),
+        }),
+      ),
+    )
+  },
+)
+
+it('assigns only the chosen agent and installed model', async () => {
+  const post = await dashboard({ models: [local, other] })
+  fireEvent.change(screen.getByLabelText(/Apply to/), {
+    target: { value: 'Sam' },
+  })
+  fireEvent.change(screen.getByLabelText(/Local model/), {
+    target: { value: 'beta' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Apply model' }))
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/api/assign',
+      expect.objectContaining({
+        body: JSON.stringify({ name: 'beta', agent: 'Sam' }),
+      }),
+    ),
+  )
+})
+
+it('launches a one-hour job with saved assignments', async () => {
+  const post = await dashboard()
+  fireEvent.click(screen.getByRole('button', { name: 'Run one hour' }))
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/api/run',
+      expect.objectContaining({ body: '{}' }),
+    ),
+  )
+})
+
+it('blocks concurrent work and reports live progress', async () => {
+  const post = await dashboard({
+    job: { busy: true, status: 'Testing', completed: 1, total: 4, error: null },
+  })
+  expect(
+    (screen.getByRole('progressbar') as HTMLProgressElement).position,
+  ).toBe(0.25)
+  fireEvent.click(screen.getByRole('button', { name: 'Benchmark' }))
+  expect(post).not.toHaveBeenCalled()
+})
+
+it('blocks downloads with insufficient memory', async () => {
+  const post = await dashboard({
+    models: [],
+    catalog: [{ ...local, safe: false }],
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Download' }))
+  expect(post).not.toHaveBeenCalled()
+})

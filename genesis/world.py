@@ -26,6 +26,9 @@ class Experiment(Record):
     seed: int
     duration_hours: int = Field(ge=1, le=8760)
     model: str = Field(pattern=r"^[A-Za-z0-9._:/-]{1,100}$")
+    assignments: dict[
+        str, Annotated[str, Field(pattern=r"^[A-Za-z0-9._:/-]{1,100}$")]
+    ] = Field(default_factory=dict)
     decision_interval: int = Field(ge=1, le=24)
     max_decisions: int = Field(ge=1, le=876000)
     timeout_seconds: int = Field(ge=1, le=600)
@@ -34,6 +37,8 @@ class Experiment(Record):
 
     @model_validator(mode="after")
     def check_routes(self) -> Self:
+        if set(self.assignments) - {f"a{i + 1:03}" for i in range(self.population)}:
+            raise ValueError("Unknown agent assignment")
         for name, site in self.sites.items():
             if name in site.routes or set(site.routes) - self.sites.keys():
                 raise ValueError("Routes must point to other existing sites")

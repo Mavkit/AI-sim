@@ -1,0 +1,211 @@
+"""Single-user local control plane. One privileged operation at a time."""
+
+import json
+import subprocess
+from pathlib import Path
+from threading import Lock
+from typing import Literal
+
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from genesis.__main__ import LocalModels
+from genesis.engine import advance
+from genesis.store import Store
+from genesis.world import Experiment, Record, island
+
+from . import native
+from .benchmark import benchmark, recommend
+
+ROOT = Path(__file__).resolve().parents[1]
+SETTINGS = ROOT / ".genesis" / "settings.json"
+BASE = Experiment.model_validate_json((ROOT / "experiments/island.json").read_text())
+AGENTS = list(island(BASE).agents)
+app = FastAPI(title="GENESIS Local Model Manager", version="1")
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+job: dict | None = None
+lock = Lock()
+
+
+class Command(Record):
+    name: str = Field(default="", max_length=100)
+    agent: str | None = None
+
+
+@app.middleware("http")
+async def local(request: Request, call_next):
+    if request.method != "GET" and (
+        request.headers.get("x-genesis") != "1"
+        or request.headers.get("origin")
+        not in (
+            None,
+            "http://127.0.0.1:8765",
+            "http://localhost:8765",
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+        )
+    ):
+        return JSONResponse({"detail": "Local dashboard required"}, 403)
+    response = await call_next(request)
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def settings() -> dict:
+    if SETTINGS.exists():
+        return json.loads(SETTINGS.read_text())
+    return {
+        "default_model": BASE.model,
+        "assignments": BASE.assignments.copy(),
+        "benchmarks": {},
+    }
+
+
+def save(data: dict) -> None:
+    SETTINGS.parent.mkdir(exist_ok=True)
+    tmp = SETTINGS.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data))
+    tmp.replace(SETTINGS)
+
+
+@app.get("/api/status")
+def status():
+    host = native.inventory()
+    data = settings()
+    choice = recommend(host["models"], data["benchmarks"])
+    if not host["models"]:
+        choice = recommend(host["catalog"], {})
+    return {**host, **data, "agents": AGENTS, "recommended": choice, "job": job}
+
+
+def run_hour(data: dict) -> str:
+    config = Experiment.model_validate(
+        {
+            **BASE.model_dump(),
+            "model": data["default_model"],
+            "assignments": data["assignments"],
+        }
+    )
+    names = {config.assignments.get(a, config.model) for a in AGENTS}
+    for name in names:
+        native.guard(name)
+    host = native.inventory()
+    if (
+        sum(m["required"] for m in host["models"] if m["name"] in names)
+        + 2 * native.GIB
+        > host["available"]
+    ):
+        raise RuntimeError("Not enough headroom for the combined model assignments.")
+    try:
+        subprocess.run(
+            [
+                "docker",
+                "compose",
+                "-f",
+                "compose.yaml",
+                "-f",
+                "compose.native.yaml",
+                "up",
+                "-d",
+                "--wait",
+                "db",
+            ],
+            cwd=ROOT,
+            check=True,
+            timeout=180,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(
+            "Cannot start PostgreSQL. Check Docker Desktop and local port 55432."
+        ) from exc
+    with Store("postgresql://genesis:genesis@127.0.0.1:55432/genesis") as db:
+        from genesis.__main__ import VERSION
+
+        world = island(config)
+        run = db.create(
+            {"experiment": config.model_dump(), "version": VERSION}, world.model_dump()
+        )
+        world, events = advance(world, config, LocalModels(config))
+        db.commit(run, world.tick, world.model_dump(), events)
+        errors = sum(e["outcome"] == "provider_error" for e in events)
+        accepted = sum(e["outcome"] == "accepted" for e in events)
+        return (
+            f"Run {run} · {accepted}/{len(events)} accepted · {errors} provider errors"
+        )
+
+
+def work(action: str, command: Command):
+    global job
+    assert job is not None
+    try:
+        data = settings()
+        name = command.name
+        result = "Complete"
+        if action == "install":
+            native.install()
+            native.start()
+        elif action == "start":
+            native.start()
+        elif action == "run":
+            result = run_hour(data)
+        elif action == "pull":
+            for progress in native.pull(name):
+                job = {**job, **progress}
+            data["benchmarks"].pop(name, None)
+            save(data)
+        elif action == "delete":
+            native.delete(name)
+            data["benchmarks"].pop(name, None)
+            save(data)
+        else:
+            native.guard(name)
+            if action == "benchmark":
+                data["benchmarks"][name] = benchmark(name)
+            elif command.agent:
+                if name == data["default_model"]:
+                    data["assignments"].pop(command.agent, None)
+                else:
+                    data["assignments"][command.agent] = name
+            else:
+                data.update(default_model=name, assignments={})
+            save(data)
+        job = {**job, "status": result, "busy": False}
+    except (RuntimeError, ValueError) as exc:
+        job = {**job, "status": "Failed", "error": str(exc), "busy": False}
+    except Exception as exc:  # noqa: BLE001 - isolate background job and release lock
+        job = {**job, "status": "Failed", "error": type(exc).__name__, "busy": False}
+    finally:
+        lock.release()
+
+
+@app.post("/api/{action}")
+def command(
+    action: Literal["install", "start", "run", "pull", "delete", "benchmark", "assign"],
+    body: Command,
+    tasks: BackgroundTasks,
+):
+    global job
+    if body.agent is not None and body.agent not in AGENTS:
+        raise HTTPException(422, "Unknown agent")
+    if action in ("pull", "delete", "benchmark", "assign") and not body.name:
+        raise HTTPException(422, "Select a model")
+    if not lock.acquire(False):
+        raise HTTPException(409, "Operation in progress")
+    job = {
+        "status": action.capitalize() + " in progress",
+        "busy": True,
+        "error": None,
+        "completed": 0,
+        "total": 0,
+    }
+    tasks.add_task(work, action, body)
+    return {"ok": True}
+
+
+dist = ROOT / "frontend/dist"
+if dist.is_dir():
+    app.mount("/", StaticFiles(directory=dist, html=True))
