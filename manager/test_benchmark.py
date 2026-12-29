@@ -108,3 +108,11 @@ def test_recommendation():
     assert bench.recommend(models[:1], scores) is None
     scores["tiny"]["quality"] = 0
     assert bench.recommend(models[2:], scores) is None
+
+
+def test_benchmark_does_not_interrupt_study(model):
+    from genesis.coordination import exclusive_inference
+
+    with exclusive_inference(), pytest.raises(RuntimeError, match="Another GENESIS"):
+        bench.benchmark("one")
+    model.decide.assert_not_called()

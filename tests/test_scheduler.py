@@ -141,7 +141,6 @@ def test_observer_headroom_and_version(environment):
 
 def test_block_other_native_clients_during_study(environment, monkeypatch):
     from genesis.coordination import exclusive_inference
-    from manager.benchmark import benchmark
 
     config, _, _, requests = environment
     runtime = LocalModels(config)
@@ -153,7 +152,5 @@ def test_block_other_native_clients_during_study(environment, monkeypatch):
     with exclusive_inference():
         with pytest.raises(RuntimeError, match="Another GENESIS"):
             runtime.decide_many(requests)
-        with pytest.raises(RuntimeError, match="Another GENESIS"):
-            benchmark("one")
         with pytest.raises(RuntimeError, match="Another GENESIS"):
             runtime.scheduler.release()
