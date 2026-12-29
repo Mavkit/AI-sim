@@ -154,3 +154,23 @@ def test_block_other_native_clients_during_study(environment, monkeypatch):
             runtime.decide_many(requests)
         with pytest.raises(RuntimeError, match="Another GENESIS"):
             runtime.scheduler.release()
+
+
+def test_retry_cold_only_after_memory_is_released(environment, monkeypatch):
+    config, host, loaded, requests = environment
+    runtime = LocalModels(config)
+    loaded["one"] = {"size": GIB, "digest": "digest1"}
+    host["available"] = 4 * GIB
+    monkeypatch.setattr(scheduler, "sleep", lambda _: None)
+    with pytest.raises(scheduler.CapacityError):
+        runtime.decide_many(requests[:1])
+    assert loaded == {}
+    loaded["one"] = {"size": GIB, "digest": "digest1"}
+
+    def release(name):
+        loaded.pop(name)
+        host["available"] = 7 * GIB
+
+    monkeypatch.setattr(scheduler, "_unload", release)
+    monkeypatch.setattr(runtime, "_request", lambda *_: ("{}", {}))
+    assert runtime.decide_many(requests[:1])[0][1]["cold"]
