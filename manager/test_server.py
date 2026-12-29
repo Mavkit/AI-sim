@@ -103,3 +103,19 @@ def test_manager_run(client, monkeypatch):
         run = server.job["status"].split()[1]
         assert db.load(run)[0]["experiment"]["model"] == "small"
         assert all(event["usage"]["model"] == "small" for event in db.events(run))
+
+
+def test_large_population_override(client, monkeypatch):
+    status = client.get("/api/status").json()
+    assert len(status["agents"]) == 20
+    assert status["assignment_slots"][-1] == "a100"
+    for agent in ("a001", "a025", "a100"):
+        assert client.post(
+            "/api/assign", json={"agent": agent, "name": "small"}
+        ).is_success
+    assert len(server.settings()["assignments"]) == 3
+    guard = Mock(side_effect=RuntimeError("Stop before inference"))
+    monkeypatch.setattr(server, "guard_models", guard)
+    with pytest.raises(RuntimeError, match="Stop before inference"):
+        server.run_hour(server.settings())
+    assert guard.call_args.args[0].assignments == {"a001": "small"}

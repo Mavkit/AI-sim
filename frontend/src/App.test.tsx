@@ -130,3 +130,30 @@ it('blocks downloads with insufficient memory', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Download' }))
   expect(post).not.toHaveBeenCalled()
 })
+
+it('assigns models beyond the Island population without blocking quick start', async () => {
+  const post = await dashboard({
+    assignment_slots: ['Ada', 'Sam', 'a025', 'a100'],
+    assignments: { a100: 'absent' },
+    models: [local, other],
+  })
+  expect(
+    (screen.getByRole('button', { name: 'Run one hour' }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(false)
+  fireEvent.change(screen.getByLabelText('Apply to'), {
+    target: { value: 'a025' },
+  })
+  fireEvent.change(screen.getByLabelText('Local model'), {
+    target: { value: 'beta' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Apply model' }))
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/api/assign',
+      expect.objectContaining({
+        body: JSON.stringify({ name: 'beta', agent: 'a025' }),
+      }),
+    ),
+  )
+})
