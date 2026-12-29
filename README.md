@@ -100,3 +100,5 @@ Set `"institutions": true` in an Island configuration to permit local councils, 
 In **New trial**, choose **Allow organizations and contracts**. Inspect the **Institutions** tab for local membership, public funds, votes, open orders, and changes involving the selected agent. The [charter protocol](docs/governance.md) and [market protocol](docs/market.md) describe permissions and deadlines. Eligible adults may post escrow-backed sales, hire another agent to harvest supplies, or offer a secured loan. Orders last 24 hours. A borrower has 48 hours to return the principal at the original site before forfeiting the collateral.
 
 The [trading post configuration](experiments/commons-study.json) puts six adults with distinct starting goals at the same site. It is a targeted experimental condition. It does not prescribe actions. Use a copy with institutions disabled for a control.
+
+Elected enterprise leaders can [hire workers and sell from the treasury](docs/enterprise.md). Only unreserved assets can be committed. Jobs and sales are single-unit transactions, and any unused escrow returns to the organization after 24 virtual hours.

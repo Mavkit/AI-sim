@@ -6,7 +6,7 @@ from typing import Literal, Protocol, Self
 
 from pydantic import Field, ValidationError, model_validator
 
-from . import commons, governance, market, social
+from . import commons, enterprise, governance, market, social
 from .gateway import OPTIONS, GatewayError
 from .world import Experiment, Record, Resource, World, perceive
 
@@ -39,6 +39,10 @@ class Proposal(Record):
         "oppose",
         "contribute",
         "disburse",
+        "vend",
+        "hire",
+        "retract",
+        "fulfill",
         "list_goods",
         "buy",
         "lend",
@@ -71,6 +75,10 @@ class Proposal(Record):
         expected = {
             "move": {"target"},
             "rest": set(),
+            "vend": {"organization", "resource", "requested"},
+            "hire": {"organization", "resource", "requested"},
+            "retract": {"organization"},
+            "fulfill": {"organization"},
             "post_job": {"resource", "requested"},
             "list_goods": {"resource", "requested"},
             "lend": {"resource", "requested"},
@@ -133,6 +141,7 @@ class Proposal(Record):
         return self
 
 
+ENTERPRISE = {"vend", "hire", "retract", "fulfill"}
 MARKET = {*market.POSTINGS, *market.TAKE.values(), "repay", "cancel"}
 GOVERNANCE = {
     "found",
@@ -177,6 +186,8 @@ def apply(world: World, actor: str, p: Proposal, *, audit: dict | None = None) -
             return "cannot_consume"
         agent.inventory[item] -= 1
         agent.needs[item] = max(0, agent.needs[item] - 50)
+    elif p.action in ENTERPRISE:
+        return enterprise.apply(world, actor, p)
     elif p.action in MARKET:
         return market.apply(world, actor, p)
     elif p.action in GOVERNANCE:
@@ -226,6 +237,7 @@ def available(context: dict) -> dict:
     if "organizations" in context:
         alternatives.extend(governance.choices(context))
         alternatives.extend(market.choices(context))
+        alternatives.extend(enterprise.choices(context))
     for action, fields in alternatives:
         if any(v == [] for v in fields.values()):
             continue
@@ -357,10 +369,13 @@ def take_turn(world: World, config: Experiment, actor: str, provider: Provider) 
                 event["institution_before"] = (
                     previous.model_dump() if previous else None
                 )
-            if proposal.action in GOVERNANCE and world.institutions:
+            if proposal.action in GOVERNANCE | ENTERPRISE and world.institutions:
                 org_id = proposal.organization or actor
                 prior = world.organizations.get(org_id)
                 event["organization_before"] = prior.model_dump() if prior else None
+            if proposal.action in ENTERPRISE and world.institutions:
+                existing = world.orders.get(org_id)
+                event["order_before"] = existing.model_dump() if existing else None
             if proposal.action in MARKET and world.institutions:
                 issuer = proposal.target or actor
                 contract = world.contracts.get(issuer)
@@ -371,6 +386,9 @@ def take_turn(world: World, config: Experiment, actor: str, provider: Provider) 
                 event["contract_after"] = (
                     updated_contract.model_dump() if updated_contract else None
                 )
+            if "order_before" in event:
+                placed = world.orders.get(org_id)
+                event["order_after"] = placed.model_dump() if placed else None
             if "organization_before" in event:
                 active = world.organizations.get(org_id)
                 event["organization_after"] = active.model_dump() if active else None
@@ -440,6 +458,7 @@ def advance(
     if world.institutions:
         events.extend(governance.expire(world))
         events.extend(market.expire(world))
+        events.extend(enterprise.expire(world))
     for change in config.interventions:
         if change.tick == world.tick:
             stock = world.sites[change.location].stock
