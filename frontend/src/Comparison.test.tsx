@@ -149,3 +149,65 @@ it('follows a model-colored network and reads an earlier checkpoint', async () =
   fireEvent.click(screen.getByText('Relationships'))
   expect(screen.getByText('Agreements · alliance · Share food')).toBeDefined()
 })
+
+it('compares complete matched arms and clears stale deltas on selection', async () => {
+  const request = vi.fn(async (url: string) => {
+    if (url === '/api/trials')
+      return Response.json({
+        runs: ['one', 'two', 'three', 'short'].map((id) => ({
+          id,
+          study: '005',
+          name: id,
+          tick: id === 'short' ? 1 : 48,
+        })),
+      })
+    if (url.includes('/matched/two'))
+      return Response.json({
+        turns_per_actor: 12,
+        transitions: [
+          {
+            from: 'llama',
+            to: 'qwen',
+            n: 4,
+            mean_delta: {
+              accepted: 0,
+              inventory_change: 2,
+              cooperation: 0,
+              trades: 0,
+              friends: 0,
+              offices: 0,
+            },
+          },
+        ],
+      })
+    if (url.includes('/matched/three'))
+      return Response.json({ detail: 'Settings differ' }, { status: 422 })
+    return Response.json({
+      id: 'one',
+      study: '005',
+      start: 24,
+      end: 48,
+      facets: {},
+      groups: [],
+      people: [],
+      readonly: true,
+    })
+  })
+  vi.stubGlobal('fetch', request)
+  render(<Comparison id="one" tick={48} />)
+  fireEvent.click(screen.getByText('Compare model groups'))
+  fireEvent.click(await screen.findByText('Match agents across studies'))
+  const select = await screen.findByRole('combobox', { name: 'Second study' })
+  expect(select.querySelectorAll('option')).toHaveLength(3)
+  fireEvent.change(select, { target: { value: 'two' } })
+  fireEvent.click(screen.getByText('Match agents'))
+  await screen.findByText('llama → qwen')
+  expect(screen.getByText('+2')).toBeDefined()
+  expect(request.mock.calls.at(-1)?.[0]).toBe(
+    '/api/runs/one/matched/two?end=48',
+  )
+  fireEvent.change(select, { target: { value: 'three' } })
+  expect(screen.queryByText('Matched JSON')).toBeNull()
+  fireEvent.click(screen.getByText('Match agents'))
+  await screen.findByText('Settings differ')
+})

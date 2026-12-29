@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { ChartNoAxesCombined, Download } from 'lucide-react'
 import './comparison.css'
+import Matched from './Matched'
 
 type Metrics = Record<string, number | null>
 type Data = {
+  study?: string
   id: string
   readonly: boolean
   start: number
@@ -445,6 +447,9 @@ function Panel({ id, tick }: { id: string; tick: number }) {
           </table>
         </div>
       </details>
+      {measured === query && data.study && data.end > 0 && (
+        <Matched id={id} end={data.end} />
+      )}
       {measured === query && data.start < data.end && (
         <Observer key={data.start + '-' + data.end} data={data} />
       )}

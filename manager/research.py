@@ -14,8 +14,10 @@ from genesis.store import Store
 from genesis.world import Record, Short
 
 from .comparison import compare
+from .matched import router as matched_router
 
 router = APIRouter()
+router.include_router(matched_router)
 REPORTS = Path(__file__).resolve().parents[1] / ".genesis" / "reports"
 
 
@@ -54,6 +56,7 @@ def measure(uid: UUID, start: int, end: int, dsn: str | None = None, **filters):
             metrics["probe_" + key] = score.get("probes", {}).get(key)
     return {
         "id": str(uid),
+        "study": spec["experiment"].get("study"),
         "filters": filters,
         "memory_limit_gib": spec["experiment"].get("memory_limit_gib"),
         "digests": spec["experiment"].get("model_digests", {}),
