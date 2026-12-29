@@ -16,7 +16,8 @@ class History:
     def load(self, run_id):
         return {}, {"tick": self.latest}
 
-    def history(self, run_id, through):
+    def history(self, run_id, through, *, compact=False):
+        assert compact
         self.cutoff = through
         for tick in range(through + 1):
             if tick == self.skip:
