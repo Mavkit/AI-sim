@@ -110,3 +110,14 @@
     font-size: 16px;
   }
 }
+.runner .optional-institution {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 16px;
+}
+.runner .optional-institution input {
+  width: 18px;
+  margin: 0;
+  accent-color: var(--mint);
+}

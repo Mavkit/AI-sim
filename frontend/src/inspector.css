@@ -160,3 +160,23 @@
 .ins-viewport:focus-visible {
   outline: 2px solid var(--mint);
 }
+.ins-store {
+  margin-top: 16px;
+  padding: 18px;
+}
+.ins-store dl {
+  grid-template-columns: 1fr;
+}
+.ins-store summary {
+  cursor: pointer;
+  color: var(--mint);
+  font-size: 14px;
+  margin-top: 14px;
+}
+.ins-store summary:focus-visible {
+  outline: 2px solid var(--mint);
+}
+.ins-store > div {
+  font-size: 14px;
+  margin-top: 12px;
+}

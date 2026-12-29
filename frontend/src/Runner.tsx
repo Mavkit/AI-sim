@@ -97,7 +97,7 @@ export default function Runner({
   const blocked = locked || offline || busy || !!running
   async function send(
     action: Action,
-    body: Record<string, string | number> = {},
+    body: Record<string, string | number | boolean> = {},
   ) {
     if (action === 'pause' ? locked : blocked) return
     setPending(action)
@@ -144,7 +144,11 @@ export default function Runner({
     const values = Object.fromEntries(
       fields.map(([key]) => [key, Number(form.get(key))]),
     )
-    void send('create', { name, ...values })
+    void send('create', {
+      name,
+      ...values,
+      ...(form.has('storehouses') ? { storehouses: true } : {}),
+    })
   }
 
   return (
@@ -256,6 +260,10 @@ export default function Runner({
       )}
       {editing && !trials?.readonly && (
         <form onSubmit={create}>
+          <label className="optional-institution">
+            <input type="checkbox" name="storehouses" /> Allow voluntary shared
+            storehouses
+          </label>
           <div className="runner-fields">
             <label>
               Trial name

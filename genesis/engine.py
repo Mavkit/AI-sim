@@ -6,7 +6,7 @@ from typing import Literal, Protocol, Self
 
 from pydantic import Field, ValidationError, model_validator
 
-from . import social
+from . import commons, social
 from .gateway import OPTIONS, GatewayError
 from .world import Experiment, Record, Resource, World, perceive
 
@@ -17,7 +17,20 @@ class Provider(Protocol):
 
 class Proposal(Record):
     action: Literal[
-        "move", "rest", "consume", "gather", "give", "say", "offer", "accept", "decline"
+        "move",
+        "rest",
+        "consume",
+        "gather",
+        "give",
+        "say",
+        "offer",
+        "accept",
+        "decline",
+        "propose",
+        "join",
+        "exit",
+        "deposit",
+        "withdraw",
     ]
     plan: str | None = Field(default=None, min_length=1, max_length=100)
     goal: str | None = Field(default=None, min_length=1, max_length=100)
@@ -35,6 +48,11 @@ class Proposal(Record):
         expected = {
             "move": {"target"},
             "rest": set(),
+            "propose": set(),
+            "join": set(),
+            "exit": set(),
+            "deposit": {"resource"},
+            "withdraw": {"resource"},
             "gather": {"resource"},
             "consume": {"resource"},
             "offer": {"target", "resource", "requested"},
@@ -66,6 +84,7 @@ class Proposal(Record):
         return self
 
 
+COMMONS = {"propose", "join", "exit", "deposit", "withdraw"}
 SOCIAL = {"give", "say", "offer", "accept", "decline"}
 SCHEMA = Proposal.model_json_schema()
 
@@ -90,6 +109,8 @@ def apply(world: World, actor: str, p: Proposal) -> str:
             return "cannot_consume"
         agent.inventory[item] -= 1
         agent.needs[item] = max(0, agent.needs[item] - 50)
+    elif p.action in COMMONS:
+        return commons.apply(world, actor, p) if world.storehouses else "disabled"
     elif p.action in SOCIAL:
         return social.interact(world, actor, p)
     return "accepted"
@@ -118,6 +139,16 @@ def available(context: dict) -> dict:
         "decline": {"target": offers},
         "rest": {},
     }
+    if local := context.get("storehouse"):
+        for operation in local["actions"]:
+            if operation == "deposit":
+                choices[operation] = {"resource": held}
+            elif operation == "withdraw":
+                choices[operation] = {
+                    "resource": [r for r, v in sorted(local["stock"].items()) if v]
+                }
+            else:
+                choices[operation] = {}
     variants = []
     for action, fields in choices.items():
         if any(v == [] for v in fields.values()):
@@ -230,7 +261,15 @@ def take_turn(world: World, config: Experiment, actor: str, provider: Provider) 
                 if proposal.action in {"accept", "decline"}
                 else None
             )
+            if proposal.action in COMMONS and world.storehouses:
+                previous = world.commons.get(agent.location)
+                event["institution_before"] = (
+                    previous.model_dump() if previous else None
+                )
             event["outcome"] = apply(world, actor, proposal)
+            if "institution_before" in event:
+                current = world.commons.get(agent.location)
+                event["institution_after"] = current.model_dump() if current else None
             if event["outcome"] == "accepted":
                 if terms:
                     event["exchange"] = terms.model_dump()

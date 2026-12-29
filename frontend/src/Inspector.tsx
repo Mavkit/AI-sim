@@ -7,6 +7,7 @@ import {
   Minus,
   Plus,
   MapPinned,
+  Warehouse,
 } from 'lucide-react'
 import './inspector.css'
 
@@ -66,8 +67,21 @@ type Decision = {
 type Agents = Record<string, Agent>
 type Run = { id: string; tick: number; name: string }
 type Sites = Record<string, { routes: string[]; stock: Scores }>
+type Storehouse = {
+  founder: string
+  proposed_at: number
+  built_at: number | null
+  members: string[]
+  stock: Scores
+  materials: Scores
+}
 type Snapshot = {
-  state: { agents: Agents; tick: number; sites?: Sites }
+  state: {
+    agents: Agents
+    tick: number
+    sites?: Sites
+    commons?: Record<string, Storehouse>
+  }
   events: Decision[]
 }
 
@@ -584,6 +598,103 @@ function SiteMap({
   )
 }
 
+const warehouseActions = new Map([
+  ['propose', 'proposed a storehouse'],
+  ['join', 'joined'],
+  ['exit', 'left'],
+  ['withdraw', 'withdrew'],
+  ['deposit', 'deposited'],
+])
+
+function LocalStore({ snapshot, id }: { snapshot: Snapshot; id: string }) {
+  const { agents, commons, tick } = snapshot.state
+  if (!commons) return null
+  const location = agents[id].location
+  const house = Object.hasOwn(commons, location) ? commons[location] : undefined
+  const name = (key: string) => agents[key]?.name || key
+  const activity = snapshot.events
+    .filter(
+      (e) =>
+        e.location === location &&
+        e.outcome === 'accepted' &&
+        e.proposal &&
+        warehouseActions.has(e.proposal.action),
+    )
+    .slice(-5)
+    .reverse()
+  return (
+    <section
+      className="ins-store card"
+      aria-label={'Storehouse at ' + location}
+    >
+      <h2>
+        <Warehouse />
+        Storehouse · {location}
+      </h2>
+      {!house ? (
+        <small>No active storehouse or proposal.</small>
+      ) : house.built_at === null ? (
+        <>
+          <strong className="amber">
+            {tick >= house.proposed_at + 48
+              ? 'Expired at hour '
+              : 'Open until hour '}
+            {house.proposed_at + 48}
+          </strong>
+          <small>
+            Proposed by {name(house.founder)} at hour {house.proposed_at}
+          </small>
+          {tick < house.proposed_at + 48 && (
+            <div>
+              The proposer pledges 2 wood and the first co-owner pays 1 wood.
+              Both adults must be present to build. Later members can join for
+              free. Members can deposit or withdraw one unit per action.
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          <strong className="green">Built at hour {house.built_at}</strong>
+          <small>
+            Proposed by {name(house.founder)} at hour {house.proposed_at}
+          </small>
+          <dl>
+            <div>
+              <dt>Co-owners</dt>
+              <dd>{house.members.map(name).join(', ')}</dd>
+            </div>
+            <div>
+              <dt>Shared supplies</dt>
+              <dd>{list(house.stock)}</dd>
+            </div>
+            <div>
+              <dt>Construction materials</dt>
+              <dd>{list(house.materials)}</dd>
+            </div>
+          </dl>
+          <small>
+            Members can deposit or withdraw one unit per action. The last owner
+            must empty the storehouse before leaving to recover the building
+            materials.
+          </small>
+        </>
+      )}
+      {activity.length > 0 && (
+        <details>
+          <summary>Recent site activity</summary>
+          {activity.map((e, index) => (
+            <small key={index}>
+              Hour {e.tick} · {name(e.actor)}{' '}
+              {warehouseActions.get(e.proposal!.action)}
+              {e.proposal?.resource && ' ' + e.proposal.resource}
+            </small>
+          ))}
+        </details>
+      )}
+    </section>
+  )
+}
+
 function Trial({ snapshot }: { snapshot: Snapshot }) {
   const { agents, tick } = snapshot.state
   const ids = Object.keys(agents).sort()
@@ -611,7 +722,10 @@ function Trial({ snapshot }: { snapshot: Snapshot }) {
         />
       )}
       <div className="ins-panels">
-        <Profile agent={agents[id]} />
+        <div>
+          <Profile agent={agents[id]} />
+          <LocalStore snapshot={snapshot} id={id} />
+        </div>
         <div className="card">
           <div className="tabs">
             {['Timeline', 'Memory', 'Relationships', 'Conversations'].map(
