@@ -295,6 +295,7 @@ def download(uid: UUID, kind: Literal["json", "csv", "markdown"]):
 @router.get("/api/runs/{uid}/periods/{days}")
 def periods(uid: UUID, days: int):
     from fastapi.responses import StreamingResponse
+
     from genesis.periods import generate
 
     if days not in (1, 7):
