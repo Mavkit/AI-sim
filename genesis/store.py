@@ -267,6 +267,9 @@ class Store:
             k: spec.get("assignments", {}).get(k, spec.get("model", "unknown"))
             for k in state["agents"]
         }
+        if spec.get("geography"):
+            config006 = Experiment.model_validate(spec)
+            models = {k: config006.model_for(k) for k in state["agents"]}
         return {
             "state": state,
             "models": models,

@@ -24,7 +24,11 @@ def _built(event: dict) -> bool:
 
 
 def metrics(state: dict, events: list[dict]) -> dict[str, int | float]:
-    agents = state.get("agents", {})
+    agents = {
+        k: v
+        for k, v in state.get("agents", {}).items()
+        if k not in state.get("atlas", {}).get("deaths", {})
+    }
     units = [sum(agent["inventory"].values()) for agent in agents.values()]
     actions: Counter[str] = Counter()
     counts: Counter[str] = Counter()
@@ -150,8 +154,23 @@ def csv_events(events: list[dict]) -> str:
     action = ("action", "target", "resource", "requested", "message", "summary")
     usage = ("model", "attempts", "input_tokens", "output_tokens", "latency_ms")
     governance = ("organization", "kind", "title", "rule")
+    extra = (
+        (
+            "origin",
+            "project",
+            "stage",
+            "artifact",
+            "learned_from",
+            "first_contact",
+            "contact_response",
+            "birth",
+            "control",
+        )
+        if any("origin" in e for e in events)
+        else ()
+    )
     writer.writerow(
-        (*base, *action, *usage, *governance, "levy_recipient", "levy_units")
+        (*base, *action, *usage, *governance, "levy_recipient", "levy_units", *extra)
     )
     for event in events:
         proposal = event.get("proposal") or {}
@@ -167,6 +186,7 @@ def csv_events(events: list[dict]) -> str:
         row.extend(proposal.get(k) for k in governance)
         levy = event.get("levy", {})
         row.extend([levy.get("organization"), levy.get("units")])
+        row.extend(event.get(key) for key in extra)
         writer.writerow(map(_cell, row))
     return output.getvalue()
 
@@ -292,4 +312,27 @@ def markdown(run_id: str, config: dict, state: dict, events: list[dict]) -> str:
             "Simulated behavior cannot establish consciousness or subjective experience.",
         ]
     )
+    if atlas := state.get("atlas"):
+        lines.extend(
+            [
+                "",
+                "## Civilization observations",
+                "",
+                "Evidence by founding group at hour "
+                + str(state["tick"])
+                + ". Pretrained knowledge and constrained mechanics limit interpretation.",
+            ]
+        )
+        for civ in sorted(atlas["homes"]):
+            members = {k for k, v in atlas["origins"].items() if v == civ}
+            projects = Counter(
+                p["stage"] for p in atlas["projects"].values() if p["owner"] in members
+            )
+            lines.append(
+                f"- {civ} · living {len(members - atlas['deaths'].keys())} · project stages {_code(dict(projects))}"
+            )
+        for pair, contact in sorted(atlas["contacts"].items()):
+            lines.append(
+                f"- {pair} · first encounter at hour {contact['hour']} between {contact['initiator']} and {contact['witness']}"
+            )
     return "\n".join(lines) + "\n"

@@ -140,6 +140,18 @@ def build_messages(
             "legal_verbs": {k: VERBS[k] for k in actions},
             "objective": context["self"]["goal"],
         }
+    if "local" in context:
+        context = {
+            **context,
+            "actions": {
+                v["properties"]["action"]["enum"][0]: [
+                    k
+                    for k in v["required"]
+                    if k not in ("action", "summary", "reflection")
+                ]
+                for v in schema["anyOf"]
+            },
+        }
     if context.get("setting"):
         system = system.replace("on an island", "in a simulated settlement")
     return [

@@ -59,6 +59,7 @@ export default function Runner({
   const [offline, setOffline] = useState(false)
   const [selected, setSelected] = useState('')
   const [pausing, setPausing] = useState<string>()
+  const [delay, setDelay] = useState(0)
   const [study, setStudy] = useState(false)
   const [editing, setEditing] = useState(false)
   const [scenario, setScenario] = useState('')
@@ -116,13 +117,31 @@ export default function Runner({
   const blocked = locked || offline || busy || !!running
   async function send(action: Action, body: Record<string, unknown> = {}) {
     if (action === 'pause' ? locked : blocked) return
+    if (
+      action === 'start' &&
+      run.name.startsWith('006') &&
+      (Number(body.hours) || run.duration_hours || 0) > 24 &&
+      !window.confirm(
+        'Approve this extended local simulation? Check the time estimate and disk space before continuing.',
+      )
+    )
+      return
     setPending(action)
     setError('')
     try {
       const path =
         action === 'create'
           ? ''
-          : '/' + encodeURIComponent(run.id) + '/' + action
+          : '/' +
+            encodeURIComponent(run.id) +
+            '/' +
+            action +
+            (action === 'start' && run.name.startsWith('006')
+              ? '?approved=true&delay_ms=' +
+                delay +
+                '&hours=' +
+                Number(body.hours ?? 0)
+              : '')
       const response = await fetch('/api/trials' + path, {
         method: 'POST',
         headers: { 'X-Genesis': '1', 'Content-Type': 'application/json' },
@@ -256,7 +275,11 @@ export default function Runner({
                   onClick={() => send('pause')}
                 >
                   <Pause />
-                  {pausing === run.id ? 'Pausing…' : 'Pause trial'}
+                  {pausing === run.id
+                    ? 'Pausing…'
+                    : run.name.startsWith('006')
+                      ? 'Pause and save checkpoint'
+                      : 'Pause trial'}
                 </button>
               ) : (
                 <>
@@ -267,13 +290,39 @@ export default function Runner({
                     <StepForward />
                     Step one hour
                   </button>
+                  {run.name.startsWith('006') && (
+                    <>
+                      {[24, 720, 8760].map((hours, i) => (
+                        <button
+                          key={hours}
+                          disabled={blocked || run.finished || !ready}
+                          onClick={() => send('start', { hours })}
+                        >
+                          +1 {['day', 'month', 'year'][i]}
+                        </button>
+                      ))}
+                      <label>
+                        Speed
+                        <select
+                          value={delay}
+                          onChange={(e) => setDelay(Number(e.target.value))}
+                        >
+                          <option value={0}>Maximum</option>
+                          <option value={250}>4 h/s max</option>
+                          <option value={1000}>1 h/s max</option>
+                        </select>
+                      </label>
+                    </>
+                  )}
                   <button
                     className="primary"
                     disabled={blocked || run.finished || !ready}
                     onClick={() => send('start')}
                   >
                     <Play />
-                    Start trial
+                    {run.name.startsWith('006') && run.tick
+                      ? 'Resume trial'
+                      : 'Start trial'}
                   </button>
                 </>
               )}
@@ -291,6 +340,7 @@ export default function Runner({
       {editing && !trials?.readonly && trials?.studies?.['002'] && (
         <>
           <div className="study-presets">
+            <strong>Experiment Library</strong>
             <button aria-pressed={!study} onClick={() => setStudy(false)}>
               Island trial
             </button>

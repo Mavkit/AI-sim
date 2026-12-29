@@ -195,3 +195,7 @@
   color: var(--muted);
   cursor: not-allowed;
 }
+.study-groups > div:has(strong) {
+  grid-template-columns: auto minmax(0, 1fr) 65px auto;
+  align-items: center;
+}

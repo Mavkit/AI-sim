@@ -180,3 +180,55 @@
   font-size: 14px;
   margin-top: 12px;
 }
+.archipelago svg {
+  background: radial-gradient(ellipse, #163b50, #0b1e30);
+  width: 100%;
+  border-radius: 16px;
+  text-anchor: middle;
+  font-size: 14px;
+}
+.archipelago g[role] {
+  cursor: pointer;
+}
+.archipelago details {
+  margin: 16px 0;
+}
+.arch-table,
+.arch-history {
+  overflow: auto;
+  max-height: 390px;
+  margin-top: 12px;
+}
+.arch-table table {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.arch-table th {
+  position: sticky;
+  top: 0;
+  background: #15222f;
+}
+.arch-table td,
+.arch-table th {
+  padding: 6px;
+  text-align: right;
+  border-bottom: 1px solid var(--edge);
+}
+.arch-table :first-child:is(td, th) {
+  text-align: left;
+}
+.arch-history {
+  display: flex;
+  gap: 12px;
+}
+.arch-history > div {
+  flex: 1;
+  min-width: 160px;
+}
+.arch-history button {
+  text-align: left;
+  margin-bottom: 6px;
+  display: block;
+  width: 100%;
+  overflow-wrap: anywhere;
+}

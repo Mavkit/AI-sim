@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
-from genesis.world import Experiment, Record, Short
+from genesis.world import Experiment, Geography, Record, Short
 
 from . import native
 from .registry import MUNIN, REGISTRY
@@ -19,6 +19,7 @@ TEMPLATES = {
     "002": ("The Intelligence Gap · International Edition", INTERNATIONAL),
     "003": ("European Comparison", {"ministral-3:8b": 10, MUNIN: 10}),
     "004": ("Parallel Civilizations", INTERNATIONAL),
+    "006": ("The Five Civilizations", dict.fromkeys(INTERNATIONAL, 20)),
     "005": ("Model Crossover", INTERNATIONAL),
     "smoke": ("Mixed-model smoke test", dict.fromkeys(INTERNATIONAL, 1)),
 }
@@ -32,7 +33,10 @@ Seed = Annotated[int, Field(ge=-(2**53 - 1), le=2**53 - 1)]
 
 
 class Study(Record):
-    template: Literal["001", "002", "003", "004", "005", "smoke"]
+    template: Literal["001", "002", "003", "004", "005", "006", "smoke"]
+    islands: list[Model] | None = Field(default=None, min_length=2, max_length=8)
+    inhabitants: int = Field(default=20, ge=1, le=50)
+    geography: Geography | None = None
     groups: dict[Model, Annotated[int, Field(ge=1, le=100)]] | None = Field(
         default=None, min_length=1, max_length=20
     )
@@ -40,7 +44,7 @@ class Study(Record):
     seed: Seed = 41
     assignment_seed: Seed = 41
     language: Short = "English"
-    duration_hours: int = Field(default=24, ge=1, le=8760)
+    duration_hours: int = Field(default=24, ge=1, le=87600)
     decision_interval: int = Field(default=4, ge=1, le=24)
     context_limit: int = Field(default=4096, ge=4096, le=32768)
     max_tokens: int | None = Field(default=None, ge=4096, le=2**53 - 1)
@@ -55,6 +59,14 @@ class Study(Record):
     def limits(self):
         groups = self.groups or TEMPLATES[self.template][1]
         size = sum(groups.values())
+        if self.template == "006":
+            if self.groups:
+                raise ValueError("Use ordered island assignments")
+            size = len(self.islands or INTERNATIONAL) * self.inhabitants
+            if size > (self.geography or Geography()).limit:
+                raise ValueError("Population exceeds cap")
+        elif self.islands or self.geography or self.duration_hours > 8760:
+            raise ValueError("Invalid study settings")
         if size > 100 or (self.template == "005" and max(groups.values()) * 2 > size):
             raise ValueError("Require at most 100 adults and no majority for crossover")
         if self.max_tokens and self.max_tokens < self.context_limit * size:
@@ -66,6 +78,17 @@ class Study(Record):
 
 def allocations(request: Study) -> list[dict[str, str]]:
     groups = request.groups or TEMPLATES[request.template][1]
+    if request.template == "006":
+        return [
+            {
+                f"a{i + 1:03}": name
+                for i, name in enumerate(
+                    name
+                    for name in (request.islands or INTERNATIONAL)
+                    for _ in range(request.inhabitants)
+                )
+            }
+        ]
     actors = [f"a{i + 1:03}" for i in range(sum(groups.values()))]
     Random(f"assignment:{request.assignment_seed}").shuffle(actors)
     if request.template == "004":
@@ -142,12 +165,21 @@ def compile_study(request: Study, base: Experiment):
             rounds * sum(latency[name] * n for name, n in counts.items()) / 1000
         )
         options = request.model_dump(
-            exclude={"groups", "template", "reviewed_versions"}
+            exclude={
+                "islands",
+                "inhabitants",
+                "groups",
+                "template",
+                "reviewed_versions",
+            }
         )
+        if request.template == "006":
+            from genesis.archipelago import generate
+
+            options.update(generate(request, arm))
         config = Experiment.model_validate(
             {
                 **base.model_dump(),
-                **options,
                 "study": f"international-v1/{request.template}",
                 "name": f"{request.template} · {label}"
                 + (f" · {i}" if len(arms) > 1 else ""),
@@ -167,6 +199,7 @@ def compile_study(request: Study, base: Experiment):
                 "institutions": True,
                 "storehouses": True,
                 "timeout_seconds": 180,
+                **options,
             }
         )
         output.append((config, estimate))

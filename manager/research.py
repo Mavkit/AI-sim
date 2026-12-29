@@ -24,6 +24,28 @@ router.include_router(matched_router)
 REPORTS = Path(__file__).resolve().parents[1] / ".genesis" / "reports"
 
 
+@router.get("/api/runs/{uid}/civilizations")
+def civilizations(uid: UUID, end: int, q: str = Query("", max_length=100)):
+    from . import trials
+    from .civilizations import project
+
+    try:
+        with Store(trials.DSN, readonly=True) as db:
+            _, state = db.load(str(uid), end)
+            if not state.get("atlas"):
+                raise KeyError(uid)
+            _, initial = db.load(str(uid), 0)
+            return project(
+                initial,
+                state,
+                db.events(str(uid), through=end),
+                db.elapsed(str(uid), 0, end),
+                q,
+            )
+    except KeyError as exc:
+        raise HTTPException(404, "Shared checkpoint unavailable") from exc
+
+
 def measure(uid: UUID, start: int, end: int, dsn: str | None = None, **filters):
     if dsn is None:
         from . import trials
@@ -44,6 +66,12 @@ def measure(uid: UUID, start: int, end: int, dsn: str | None = None, **filters):
             elapsed,
             **filters,
         )
+        if state.get("atlas") and not filters:
+            from .civilizations import project
+
+            data["civilizations"] = project(
+                initial, state, db.events(str(uid), after=start, through=end), elapsed
+            )["rows"]
     for group in data["groups"]:
         score = spec.get("benchmarks", {}).get(group["model"], {})
         metrics = group["metrics"]
@@ -70,8 +98,8 @@ def measure(uid: UUID, start: int, end: int, dsn: str | None = None, **filters):
 @router.get("/api/runs/{uid}/comparison")
 def comparison(
     uid: UUID,
-    end: int = Query(ge=0, le=8760),
-    start: int = Query(0, ge=0, le=8760),
+    end: int = Query(ge=0, le=87600),
+    start: int = Query(0, ge=0, le=87600),
     actor: str = "",
     model: str = "",
     developer: str = "",
@@ -101,8 +129,8 @@ def comparison(
 
 
 class Request(Record):
-    start: int = Field(ge=0, le=8760)
-    end: int = Field(ge=1, le=8760)
+    start: int = Field(ge=0, le=87600)
+    end: int = Field(ge=1, le=87600)
     model: Short = "gpt-oss:20b"
 
 
@@ -211,7 +239,24 @@ def analyze(
                     else field
                 )
                 facts[f"{key}.{metric}"] = value
-    observer = Ollama(request.model, timeout=120, system_prompt=OBSERVER_PROMPT)
+    for civ, row in data.get("civilizations", {}).items():
+        for field in (
+            "living",
+            "births",
+            "deaths",
+            "validated",
+            "failed",
+            "teach",
+            "travel",
+            "first contacts",
+            "contest",
+            "cross-origin exchanges",
+        ):
+            facts[f"origin_{civ}.{field.replace(' ', '_')}"] = row[field]
+    prompt = OBSERVER_PROMPT
+    if data.get("civilizations"):
+        prompt += " Keys starting with origin_ are counts by founding group. Never infer real population characteristics or consciousness."
+    observer = Ollama(request.model, timeout=120, system_prompt=prompt)
     observer.options["num_predict"] = 1024
     observer.keep_alive = 0
     if request.model.startswith("gpt-oss:"):
@@ -287,7 +332,7 @@ def scheduled(
 
 @router.get("/api/runs/{uid}/observer")
 def saved(
-    uid: UUID, start: int = Query(ge=0, le=8760), end: int = Query(ge=1, le=8760)
+    uid: UUID, start: int = Query(ge=0, le=87600), end: int = Query(ge=1, le=87600)
 ):
     path = REPORTS / str(uid) / f"{start}-{end}.json"
     if not path.is_file():

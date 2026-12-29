@@ -85,14 +85,14 @@ class LocalModels:
             if isinstance(result, GatewayError):
                 raise result
             return result
-        name = self.config.assignments.get(context["id"], self.config.model)
+        name = self.config.model_for(context["id"])
         if name.startswith("provider:"):
             return self._request(context, schema)
         with exclusive_inference():
             return self._request(context, schema)
 
     def _request(self, context: dict, schema: dict) -> tuple[str, dict]:
-        name = self.config.assignments.get(context["id"], self.config.model)
+        name = self.config.model_for(context["id"])
         model = self.models[name]
         reserve = getattr(model, "reserve_micros", 0)
         if reserve:

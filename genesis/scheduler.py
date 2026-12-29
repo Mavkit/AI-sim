@@ -184,7 +184,7 @@ class Scheduler:
         groups = {}
         results = {}
         for i, (context, _) in enumerate(requests):
-            name = config.assignments.get(context["id"], config.model)
+            name = config.model_for(context["id"])
             if str(i) in saved:
                 raw, usage = saved[str(i)]
                 results[i] = (raw, usage)
@@ -241,6 +241,20 @@ class Scheduler:
                         "pressure": host["pressure"],
                         "cold": cold,
                         "digest": config.model_digests[name],
+                        **(
+                            {
+                                "quantization": next(
+                                    (
+                                        row.get("quantization")
+                                        for row in host["models"]
+                                        if row["name"] == name
+                                    ),
+                                    None,
+                                )
+                            }
+                            if config.geography
+                            else {}
+                        ),
                     }
                     results[index] = saved[str(index)] = (raw, telemetry)
                 self._check(host, loaded)

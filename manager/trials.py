@@ -14,6 +14,7 @@ from fastapi import (
     APIRouter,
     BackgroundTasks,
     HTTPException,
+    Query,
     WebSocket,
     WebSocketDisconnect,
 )
@@ -260,7 +261,15 @@ def create(body: Trial | studies.Study):
         gate.release()
 
 
-def execute(run: str, config: Experiment, world: World, step: bool):
+def execute(
+    run: str,
+    config: Experiment,
+    world: World,
+    step: bool,
+    hours: int = 0,
+    delay_ms: int = 0,
+):
+    until = world.tick + hours
     global active
     try:
         models = (
@@ -301,8 +310,10 @@ def execute(run: str, config: Experiment, world: World, step: bool):
                         "Inference unavailable. Check Ollama and the assigned models."
                     )
                     break
-                if step:
+                if step or (hours and world.tick >= until):
                     break
+                if delay_ms:
+                    pause.wait(delay_ms / 1000)
     except RuntimeError as exc:
         errors[run] = f"Stopped at last committed checkpoint. {exc}"
     except (ValueError, OSError, psycopg.Error) as exc:
@@ -314,7 +325,12 @@ def execute(run: str, config: Experiment, world: World, step: bool):
 
 @router.post("/api/trials/{uid}/{action}")
 def control(
-    uid: UUID, action: Literal["start", "step", "pause"], tasks: BackgroundTasks
+    uid: UUID,
+    action: Literal["start", "step", "pause"],
+    tasks: BackgroundTasks,
+    approved: bool = False,
+    hours: int = Query(0, ge=0, le=8760),
+    delay_ms: int = Query(0, ge=0, le=10000),
 ):
     global active
     from .server import guard_models
@@ -339,6 +355,13 @@ def control(
             raise HTTPException(409, "Trial finished")
         if config.deadline and time() >= config.deadline:
             raise HTTPException(409, "Real-world deadline reached")
+        if (
+            config.geography
+            and action == "start"
+            and not approved
+            and (hours or config.duration_hours - world.tick) > 24
+        ):
+            raise HTTPException(409, "Extended run requires explicit approval")
         if config.study:
             digests, _ = studies.qualify(set(config.model_digests))
             if digests != config.model_digests:
@@ -350,7 +373,12 @@ def control(
         errors.pop(run, None)
         pause.clear()
         active = run
-        tasks.add_task(execute, run, config, world, action == "step")
+        if config.geography:
+            tasks.add_task(
+                execute, run, config, world, action == "step", hours, delay_ms
+            )
+        else:
+            tasks.add_task(execute, run, config, world, action == "step")
         queued = True
         return {"ok": True}
     except KeyError as exc:
@@ -393,7 +421,7 @@ async def watch(socket: WebSocket):
 
 class Fork(Record):
     change: StockChange | None = None
-    tick: int = Field(ge=0, le=8760)
+    tick: int = Field(ge=0, le=87600)
 
 
 @router.post("/api/runs/{uid}/fork")
