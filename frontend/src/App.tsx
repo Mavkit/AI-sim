@@ -1,3 +1,4 @@
+import './library.css'
 import Inspector from './Inspector'
 import Runner from './Runner'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -79,6 +80,21 @@ function useManager() {
     setPending(true)
     setError('')
     try {
+      if (command === 'pull') {
+        const verified = await send('preview', params)
+        if (
+          !window.confirm(
+            'Download ' +
+              params.name +
+              ' (' +
+              size(verified.size) +
+              ') from Ollama? Verify the license before use.\nManifest ' +
+              verified.digest,
+          )
+        )
+          return
+        params = { ...params, digest: verified.digest }
+      }
       await send(command, params)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not complete request')
@@ -119,6 +135,17 @@ function Machine({ host: h, busy, act }: PanelProps) {
         <strong>
           {size(h.available)} available <small>of {size(h.ram)}</small>
         </strong>
+        <small>
+          Swap {h.swap_used === 0 ? '0 B' : size(h.swap_used ?? null)} ·
+          Pressure{' '}
+          {h.pressure === 1
+            ? 'normal'
+            : h.pressure === 2
+              ? 'warning'
+              : h.pressure === 4
+                ? 'critical'
+                : 'unknown'}
+        </small>
         <div className="meter" title={percent(used) + ' in use'}>
           <div style={{ width: percent(used) }} />
         </div>
@@ -171,6 +198,28 @@ function Scores({ data }: { data: Benchmark }) {
     ['Reliability', percent(data.reliability)],
     ['Quality', percent(data.quality)],
   ]
+  if (data.trials)
+    stats.push(
+      ['Trials', String(data.trials)],
+      ['Failures', String(data.failures ?? '—')],
+      ['Accepted', data.accepted == null ? '—' : percent(data.accepted)],
+      ['Load', data.load_ms == null ? '—' : Math.round(data.load_ms) + ' ms'],
+      [
+        'First token',
+        data.ttft_ms == null ? '—' : Math.round(data.ttft_ms) + ' ms',
+      ],
+      ['Prompt tok/s', data.prompt_tokens_per_second?.toFixed(1) ?? '—'],
+      [
+        'Top action',
+        data.most_frequent_action_share == null
+          ? '—'
+          : percent(data.most_frequent_action_share),
+      ],
+      ...Object.entries(data.probes ?? {}).map(([name, value]) => [
+        name,
+        percent(value),
+      ]),
+    )
   return (
     <dl>
       {stats.map(([label, value]) => (
@@ -183,9 +232,73 @@ function Scores({ data }: { data: Benchmark }) {
   )
 }
 
+const munin = 'munin-ministral3:8b'
+function Details({ host: h, name }: { host: Status; name: string }) {
+  const card = h.registry?.[name]
+  const local = h.models.find((m) => m.name === name)
+  if (!card && !local) return null
+  return (
+    <details>
+      <summary>Model record</summary>
+      {local && (
+        <>
+          <small>
+            Ollama reports{' '}
+            {[local.architecture, local.parameters, local.quantization]
+              .filter(Boolean)
+              .join(' · ') || 'no architecture details'}
+          </small>
+          <small>Local digest {local.digest ?? 'unavailable'}</small>
+        </>
+      )}
+      {card && (
+        <>
+          <small>
+            <a href={String(card.source)} target="_blank" rel="noreferrer">
+              Reference metadata
+            </a>{' '}
+            ·{' '}
+            {name === munin
+              ? 'Source checkpoint only'
+              : !local
+                ? 'Ollama registry'
+                : card.version === local.digest
+                  ? 'Manifest matches installed model'
+                  : 'Reference differs from local version'}
+          </small>
+          <dl className="facts">
+            {Object.entries(card)
+              .filter(([key]) => key !== 'source' && key !== 'size')
+              .map(([key, value]) => (
+                <div key={key}>
+                  <dt>{key}</dt>
+                  <dd>{value ?? 'Unknown'}</dd>
+                </div>
+              ))}
+          </dl>
+        </>
+      )}
+    </details>
+  )
+}
+
 function Library({ host: h, busy, act }: PanelProps) {
+  const [query, setQuery] = useState('')
+  const [profile, setProfile] = useState('balanced')
+  const [limit, setLimit] = useState(String(h.disk_limit ?? ''))
+  const [custom, setCustom] = useState('')
+  const [file, setFile] = useState('')
+  const recommended = h.recommendations
+    ? h.recommendations[profile]
+    : h.recommended
   const [tab, setTab] = useState<'catalog' | 'models'>(
     h.models.length ? 'models' : 'catalog',
+  )
+  const visible = h[tab].filter(({ name }) =>
+    [name, ...Object.values(h.registry?.[name] ?? {})]
+      .join(' ')
+      .toLowerCase()
+      .includes(query.trim().toLowerCase()),
   )
   return (
     <section className="library card" aria-label="Model library">
@@ -203,7 +316,140 @@ function Library({ host: h, busy, act }: PanelProps) {
           Catalog <span>{h.catalog.length}</span>
         </button>
       </div>
-      {h[tab].map(({ name, size: bytes, required, safe }) => {
+      <div className="controls">
+        <div className="row">
+          <label>
+            Search models
+            <input
+              type="search"
+              value={query}
+              placeholder="Name, developer or lineage"
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+          <label>
+            Recommendation profile
+            <select
+              value={profile}
+              onChange={(e) => setProfile(e.target.value)}
+            >
+              <option value="performance">Performance</option>
+              <option value="balanced">Balanced</option>
+              <option value="intelligence">Intelligence</option>
+            </select>
+          </label>
+        </div>
+        <small>
+          {recommended
+            ? 'Recommended for this Mac · ' + recommended
+            : 'No eligible benchmark results yet.'}
+        </small>
+        <small>
+          Local model sizes{' '}
+          {h.disk_used === 0 ? '0 B' : size(h.disk_used ?? null)} ·{' '}
+          {size(h.disk_free ?? null)} free ·{' '}
+          {h.disk_limit ? h.disk_limit + ' GiB limit' : 'No disk limit'}
+        </small>
+        <details>
+          <summary>Storage, custom downloads and GGUF imports</summary>
+          <form
+            className="row"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void act('budget', { disk_limit: limit ? Number(limit) : null })
+            }}
+          >
+            <label>
+              Model disk limit in GiB
+              <input
+                placeholder="No limit"
+                type="number"
+                min={1}
+                max={100000}
+                value={limit}
+                onChange={(e) => setLimit(e.target.value)}
+              />
+            </label>
+            <button disabled={busy}>Save limit</button>
+          </form>
+          <div className="row">
+            <label>
+              Model identifier
+              <input
+                placeholder="publisher/model:tag"
+                maxLength={100}
+                value={custom}
+                onChange={(e) => setCustom(e.target.value)}
+              />
+            </label>
+            <button
+              disabled={busy || !h.running || !custom.trim()}
+              onClick={() => act('pull', { name: custom.trim() })}
+            >
+              Check registry
+            </button>
+          </div>
+          <small>
+            Find tags in the{' '}
+            <a
+              href="https://ollama.com/search"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Ollama library
+            </a>
+            . Checking a tag sends its name to Ollama. Only local weights are
+            eligible.
+          </small>
+          <div className="row">
+            <label>
+              Or create the tag above from a Modelfile
+              <textarea
+                rows={3}
+                maxLength={16384}
+                placeholder={'FROM my-model.gguf\nPARAMETER temperature 0.7'}
+                value={file}
+                onChange={(e) => setFile(e.target.value)}
+              />
+            </label>
+          </div>
+          <small>
+            Use an installed model or a GGUF filename in .genesis/imports.
+            Supported directives are listed in docs/models.md.
+          </small>
+          <div className="row">
+            <button
+              disabled={busy || !h.running || !custom.trim() || !file.trim()}
+              onClick={() =>
+                act(
+                  'import',
+                  { name: custom.trim(), modelfile: file },
+                  'Create ' +
+                    custom +
+                    ' from this local Modelfile? Only import trusted files.',
+                )
+              }
+            >
+              Import locally
+            </button>
+          </div>
+        </details>
+        {tab === 'catalog' &&
+          h.registry?.[munin] &&
+          (!query ||
+            'munin-ministral3:8b danish foundation models denmark'.includes(
+              query.toLowerCase(),
+            )) && (
+            <>
+              <small className="amber">
+                {munin} · Requires a verified local conversion. No substitute
+                will be downloaded.
+              </small>
+              <Details host={h} name={munin} />
+            </>
+          )}
+      </div>
+      {visible.map(({ name, size: bytes, required, safe }) => {
         const present = h.models.find((m) => m.name === name)
         const result = h.benchmarks[name]
         return (
@@ -213,7 +459,7 @@ function Library({ host: h, busy, act }: PanelProps) {
                 <Box className="cube" />
                 <div>
                   <strong>{name}</strong>
-                  {h.recommended === name && (
+                  {recommended === name && (
                     <span className="recommended">
                       <Sparkles /> Recommended
                     </span>
@@ -261,17 +507,7 @@ function Library({ host: h, busy, act }: PanelProps) {
                 ) : (
                   <button
                     disabled={busy || !h.running || !safe}
-                    onClick={() =>
-                      act(
-                        'pull',
-                        { name },
-                        'Download ' +
-                          name +
-                          ' from Ollama? Estimated download size is ' +
-                          size(bytes) +
-                          '.',
-                      )
-                    }
+                    onClick={() => act('pull', { name })}
                   >
                     <Download />
                     Download
@@ -279,11 +515,43 @@ function Library({ host: h, busy, act }: PanelProps) {
                 )}
               </div>
             </div>
-            {result && <Scores data={result} />}
+            <Details host={h} name={name} />
+            {name === munin &&
+              present?.digest &&
+              (h.verified_munin_digest === present.digest ? (
+                <small>Origin attested by researcher</small>
+              ) : (
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    act(
+                      'verify',
+                      { name, digest: present.digest },
+                      'Have you verified the provenance, tokenizer, chat template and text outputs of this local conversion against danish-foundation-models/munin-ministral3-8B? Confirm only after manual verification. Digest ' +
+                        present.digest,
+                    )
+                  }
+                >
+                  Attest Munin provenance
+                </button>
+              ))}
+            {result &&
+              (result.digest === present?.digest ? (
+                <Scores data={result} />
+              ) : (
+                <small className="amber">
+                  Benchmark revision differs or is unknown. Run a new benchmark.
+                </small>
+              ))}
           </article>
         )
       })}
-      {!h[tab].length && (
+      {query && !visible.length && (
+        <div className="empty">
+          No matching {tab === 'catalog' ? 'downloadable' : 'installed'} models.
+        </div>
+      )}
+      {!query && !h[tab].length && (
         <div className="empty">
           {tab === 'catalog' ? (
             'No catalog entries available.'
@@ -301,14 +569,15 @@ function Library({ host: h, busy, act }: PanelProps) {
       )}
       <footer>
         Reliability measures valid actions. Quality measures goals achieved. A
-        dash indicates an unavailable measurement. Recommendations use local
-        benchmarks when available and memory estimates otherwise.
+        dash indicates an unavailable measurement. Recommendations require local
+        benchmark success, a matching version and sufficient estimated RAM.
       </footer>
     </section>
   )
 }
 
 function Assignment({ host: h, busy, act }: PanelProps) {
+  const [group, setGroup] = useState<string[]>([])
   const [agent, setAgent] = useState('')
   const [selection, setSelection] = useState('')
   const current = (agent && h.assignments[agent]) || h.default_model
@@ -343,6 +612,7 @@ function Assignment({ host: h, busy, act }: PanelProps) {
           }}
         >
           <option value="">Entire experiment</option>
+          <option value="group">Selected agents</option>
           {h.agents.map((id) => (
             <option value={id} key={id}>
               {id}
@@ -351,6 +621,26 @@ function Assignment({ host: h, busy, act }: PanelProps) {
           ))}
         </select>
       </label>
+      {agent === 'group' && (
+        <div className="group">
+          {h.agents.map((id) => (
+            <label key={id}>
+              <input
+                type="checkbox"
+                checked={group.includes(id)}
+                onChange={(e) =>
+                  setGroup(
+                    e.target.checked
+                      ? [...group, id]
+                      : group.filter((i) => i !== id),
+                  )
+                }
+              />
+              {id}
+            </label>
+          ))}
+        </div>
+      )}
       {!agent && (
         <small>
           Applying to the entire experiment clears all agent overrides.
@@ -378,11 +668,20 @@ function Assignment({ host: h, busy, act }: PanelProps) {
           busy ||
           !h.running ||
           !ready(selected) ||
-          (selected === current &&
-            (Boolean(agent) || !Object.keys(h.assignments).length))
+          (agent === 'group'
+            ? !group.length
+            : selected === current &&
+              (Boolean(agent) || !Object.keys(h.assignments).length))
         }
         onClick={() =>
-          act('assign', agent ? { name: selected, agent } : { name: selected })
+          act(
+            'assign',
+            agent === 'group'
+              ? { name: selected, agents: group }
+              : agent
+                ? { name: selected, agent }
+                : { name: selected },
+          )
         }
       >
         <Check />

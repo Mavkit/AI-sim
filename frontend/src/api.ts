@@ -3,6 +3,10 @@ export type Model = {
   size: number
   required: number
   safe: boolean
+  digest?: string
+  architecture?: string
+  parameters?: string
+  quantization?: string
 }
 export type Benchmark = {
   tokens_per_second: number | null
@@ -10,6 +14,15 @@ export type Benchmark = {
   memory: number | null
   reliability: number
   quality: number
+  digest?: string
+  trials?: number
+  probes?: Record<string, number>
+  accepted?: number
+  load_ms?: number | null
+  ttft_ms?: number | null
+  prompt_tokens_per_second?: number | null
+  failures?: number
+  most_frequent_action_share?: number | null
 }
 export type Status = {
   readonly?: boolean
@@ -29,6 +42,14 @@ export type Status = {
   agents: string[]
   benchmarks: Record<string, Benchmark>
   recommended: string | null
+  recommendations?: Record<string, string | null>
+  disk_free?: number
+  disk_used?: number
+  disk_limit?: number | null
+  swap_used?: number | null
+  pressure?: number | null
+  registry?: Record<string, Record<string, string | number | null>>
+  verified_munin_digest?: string
   job: {
     status: string
     completed: number
@@ -38,8 +59,25 @@ export type Status = {
   } | null
 }
 export type Command =
-  'install' | 'start' | 'pull' | 'delete' | 'benchmark' | 'assign' | 'run'
-export type Params = { name?: string; agent?: string }
+  | 'budget'
+  | 'preview'
+  | 'import'
+  | 'verify'
+  | 'install'
+  | 'start'
+  | 'pull'
+  | 'delete'
+  | 'benchmark'
+  | 'assign'
+  | 'run'
+export type Params = {
+  name?: string
+  agent?: string
+  agents?: string[]
+  disk_limit?: number | null
+  modelfile?: string
+  digest?: string
+}
 
 async function request(path: string, options?: RequestInit) {
   const response = await fetch('/api/' + path, {

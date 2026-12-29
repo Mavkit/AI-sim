@@ -122,3 +122,64 @@
   margin: 0;
   accent-color: var(--mint);
 }
+.study fieldset {
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.study fieldset > *,
+.study details {
+  margin-bottom: 14px;
+}
+.study label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.study select {
+  width: 100%;
+  margin-top: 5px;
+}
+.study summary {
+  cursor: pointer;
+  color: var(--mint);
+  padding: 8px 0;
+}
+.study-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 10px;
+}
+.study-groups > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 65px auto;
+  gap: 6px;
+}
+.study-groups input {
+  width: 100%;
+  min-width: 0;
+  background: #0f161f;
+  color: inherit;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  padding: 10px;
+}
+.study-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.study-presets button[aria-pressed='true'] {
+  color: var(--mint);
+  border-color: var(--mint);
+}
+.study .runner-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
+}
+.study-review {
+  padding: 14px;
+  background: #0f161f;
+  border-radius: 10px;
+  font-variant-numeric: tabular-nums;
+}

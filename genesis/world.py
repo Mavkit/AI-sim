@@ -50,6 +50,20 @@ class Intervention(StockChange):
 
 
 class Experiment(Record):
+    study: Short | None = None
+    assignment_seed: int | None = None
+    concurrency: int = Field(default=1, ge=1, le=4)
+    keep_alive_seconds: int = Field(default=300, ge=0, le=3600)
+    context_limit: int = Field(default=4096, ge=1024, le=32768)
+    memory_limit_gib: int | None = Field(default=None, ge=1, le=1024)
+    reasoning: Literal["off", "low", "medium", "high"] = "off"
+    language: str = Field(
+        default="English", pattern=r"^[A-Za-zÀ-ž][A-Za-zÀ-ž -]{0,39}$"
+    )
+    model_digests: dict[str, str] = Field(default_factory=dict)
+    observer_model: Short | None = None
+    deadline: int | None = Field(default=None, ge=1)
+
     institutions: bool = False
     interventions: list[Intervention] = Field(default_factory=list, max_length=100)
 
@@ -99,6 +113,8 @@ class Experiment(Record):
 
 
 class Agent(Record):
+    invitations: dict[str, social.Invitation] = Field(default_factory=dict)
+    pacts: dict[str, dict[social.Pact, str]] = Field(default_factory=dict)
     background: str = ""
     values: list[str] = Field(default_factory=list)
     ambition: str = ""
@@ -131,6 +147,7 @@ class Agent(Record):
 
 
 class World(Record):
+    voluntary_pacts: bool = False
     institutions: bool = False
     orders: dict[str, enterprise.Order] = Field(default_factory=dict)
     contracts: dict[str, market.Contract] = Field(default_factory=dict)
@@ -194,6 +211,8 @@ def island(config: Experiment) -> World:
         )
     for actor, agent in agents.items():
         personal = Random(f"{config.seed}:{actor}")
+        if config.study:
+            agent.location = "beach" if "beach" in config.sites else sites[0]
         agent.background = f"Worked in {agent.skill} before reaching the island"
         agent.values = personal.sample(
             ["fairness", "independence", "security", "loyalty", "discovery"], 2
@@ -229,6 +248,7 @@ def island(config: Experiment) -> World:
             )
             agents[actor] = agent
     return World(
+        voluntary_pacts=bool(config.study),
         institutions=config.institutions,
         storehouses=config.storehouses,
         sites={k: v.model_copy(deep=True) for k, v in config.sites.items()},
@@ -251,6 +271,8 @@ def perceive(world: World, actor: str, limit: int = 4) -> dict:
     identity = agent.model_dump(
         exclude={
             "bonds",
+            "pacts",
+            "invitations",
             "offers",
             "memory",
             "contacts",
@@ -273,6 +295,8 @@ def perceive(world: World, actor: str, limit: int = 4) -> dict:
         "social": social.view(agent, ids, world.tick),
         "recall": recalled,
     }
+    if world.voluntary_pacts:
+        context["pacts"] = social.pact_view(agent, ids, world.tick)
     if world.institutions:
         context["enterprise_orders"] = enterprise.view(world, actor)
         context["contracts"] = market.view(world, actor)

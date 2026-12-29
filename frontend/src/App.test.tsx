@@ -37,6 +37,8 @@ async function dashboard(changes: Partial<Status> = {}) {
     if (url === '/api/trials')
       return Response.json({ readonly: false, runs: [] })
     if (url === '/api/status') return Response.json({ ...host, ...changes })
+    if (url === '/api/preview')
+      return Response.json({ size: 12345, digest: 'a'.repeat(64) })
     post(url, options)
     return Response.json({ ok: true })
   })
@@ -54,7 +56,12 @@ afterEach(() => {
 it.each([
   ['Install', 'install', { installed: false, running: false, models: [] }, {}],
   ['Delete alpha', 'delete', {}, { name: 'alpha' }],
-  ['Download', 'pull', { models: [] }, { name: 'alpha' }],
+  [
+    'Download',
+    'pull',
+    { models: [] },
+    { name: 'alpha', digest: 'a'.repeat(64) },
+  ],
 ] satisfies [string, string, Partial<Status>, Record<string, string>][])(
   'requires confirmation before %s',
   async (name, command, state, params) => {
@@ -65,9 +72,13 @@ it.each([
       .mockReturnValueOnce(true)
     const button = screen.getByRole('button', { name })
     fireEvent.click(button)
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1))
     expect(post).not.toHaveBeenCalled()
+    await waitFor(() =>
+      expect((button as HTMLButtonElement).disabled).toBe(false),
+    )
     fireEvent.click(button)
-    expect(confirm).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(2))
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
         '/api/' + command,
@@ -129,4 +140,48 @@ it('blocks downloads with insufficient memory', async () => {
   })
   fireEvent.click(screen.getByRole('button', { name: 'Download' }))
   expect(post).not.toHaveBeenCalled()
+})
+
+it('filters by developer and switches measured profiles', async () => {
+  await dashboard({
+    models: [local, other],
+    registry: {
+      alpha: { developer: 'Demo Labs', source: 'https://example.com' },
+    },
+    recommendations: {
+      balanced: 'beta',
+      performance: 'alpha',
+      intelligence: null,
+    },
+  })
+  fireEvent.change(screen.getByLabelText('Recommendation profile'), {
+    target: { value: 'performance' },
+  })
+  expect(screen.getByText('Recommended for this Mac · alpha')).toBeDefined()
+  fireEvent.change(screen.getByLabelText('Search models'), {
+    target: { value: 'Demo Labs' },
+  })
+  expect(screen.queryAllByRole('button', { name: 'Benchmark' })).toHaveLength(1)
+  expect(screen.getByRole('button', { name: 'Delete alpha' })).toBeDefined()
+})
+
+it('saves an explicit group together', async () => {
+  const post = await dashboard({ models: [local, other] })
+  fireEvent.change(screen.getByLabelText(/Apply to/), {
+    target: { value: 'group' },
+  })
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Ada' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Sam' }))
+  fireEvent.change(screen.getByLabelText(/Local model/), {
+    target: { value: 'beta' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Apply model' }))
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/api/assign',
+      expect.objectContaining({
+        body: JSON.stringify({ name: 'beta', agents: ['Ada', 'Sam'] }),
+      }),
+    ),
+  )
 })

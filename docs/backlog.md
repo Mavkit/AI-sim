@@ -20,3 +20,24 @@ MVP release requires a Compose acceptance run spanning configuration, 20 local-m
 - Phase 4 has tested consent-based barter and an optional storehouse charter. Additional production, contracts, organizations and rulemaking remain open.
 - Phase 5 has checkpoint branching, replay, comparative metrics, descriptive exports and controlled resource changes. Further work includes additional providers, scheduled reports and a wider range of interventions.
 - Phase 6 has [baseline measurements](../benchmarks/README.md). Remaining gates include additional scenario templates, multi-model trials and unattended real-time endurance tests.
+
+## International studies · Experiment 002
+
+Gap analysis at aa0ef89, extending [civilization](https://github.com/Mavkit/AI-sim/issues/5), [research](https://github.com/Mavkit/AI-sim/issues/6) and [expansion](https://github.com/Mavkit/AI-sim/issues/7). The phase 4 summary above predates ratification, escrow and treasury orders.
+
+Already implemented for reuse are the single-writer Island engine, seeded adult identities and private memory, engine validation, consent-based exchange, optional charters, PostgreSQL tick transactions, checkpoint forks, interventions, replay, exports, local-only Ollama routing, WebSocket observation, step/pause/resume and read-only mode. Preserve the existing trial path.
+
+|Priority|Area|Starting coverage and acceptance gate|
+|---|---|---|
+|1|Registry|Partial. Expand three catalog entries with provenance, lineage, measured and unavailable fields.|
+|2|European models|Missing. Verify exact Mistral and Danish weights, license and formats. Block substitutions.|
+|3|Installation|Partial. Keep approved pulls, progress and deletion. Add custom imports, storage controls and measured recommendations.|
+|4|Scheduling|Partial. Replace combined-residency requirement for studies. Recover pending answers, group calls against one snapshot, resolve by seeded order.|
+|5|Assignments|Partial. Reuse individual overrides. Seed group allocation independently and support crossover.|
+|6|Benchmarking|Partial. Repeat Island probes, record timing and validity, require measured results for selected versions.|
+|7|Study configuration|Missing. Offer 001–005, equal initial access, common language, runtime estimate and deadline. Keep frontier designs inactive.|
+|8|Comparison dashboard|Partial. Extend inspector with historical and normalized cohort measures, network and map modes.|
+|9|Research observer|Partial. Extend descriptive reports with isolated, evidence-linked local analysis.|
+|10|Comparison and export|Partial. Retain raw evidence and add model-level exports with measurement limits.|
+|11|Validation|Partial. Test isolation, recovery, conflicts, UI and staged local rollout before long trials.|
+|12|Documentation|Partial. Record architecture decisions, reproducibility controls, actual measurements and unresolved gates.|
