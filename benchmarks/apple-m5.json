@@ -1,0 +1,58 @@
+{
+  "python": "3.12.16",
+  "machine": "arm64",
+  "results": [
+    {
+      "population": 5,
+      "hours": 24,
+      "decisions": 120,
+      "seconds": 0.018510624999180436,
+      "peak_snapshot_bytes": 21966,
+      "total_snapshot_bytes": 419125,
+      "samples": [
+        0.017006499983835965,
+        0.018510624999180436,
+        0.019997208029963076
+      ]
+    },
+    {
+      "population": 20,
+      "hours": 24,
+      "decisions": 480,
+      "seconds": 0.12106712500099093,
+      "peak_snapshot_bytes": 170448,
+      "total_snapshot_bytes": 3048775,
+      "samples": [
+        0.12202204199275002,
+        0.11801616696175188,
+        0.12106712500099093
+      ]
+    },
+    {
+      "population": 50,
+      "hours": 24,
+      "decisions": 1200,
+      "seconds": 0.2695117919938639,
+      "peak_snapshot_bytes": 403804,
+      "total_snapshot_bytes": 6836989,
+      "samples": [
+        0.2724617500207387,
+        0.2674966669874266,
+        0.2695117919938639
+      ]
+    },
+    {
+      "population": 100,
+      "hours": 24,
+      "decisions": 2400,
+      "seconds": 0.6029858330148272,
+      "peak_snapshot_bytes": 899907,
+      "total_snapshot_bytes": 15142963,
+      "samples": [
+        0.5982117090024985,
+        0.6029858330148272,
+        0.6051040829624981
+      ]
+    }
+  ]
+}

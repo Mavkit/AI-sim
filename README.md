@@ -82,3 +82,7 @@ docker compose run --rm -T lab fork RUN_UUID --tick 1
 ```
 
 Replay is offline. The verifier rebuilds the initial world and re-executes recorded decisions in order, including invalid actions, provider errors and cached plans. It checks every event and checkpoint. With record_responses enabled it re-parses the original returned text. Otherwise it uses saved proposals and reproduces malformed outcomes with invalid input. This verifies engine consistency, not model repeatability.
+
+## Performance
+
+See [measured Island workloads](benchmarks/README.md) for the 5, 20, 50 and 100 agent runs, a 365-virtual-day recovery check and separate native inference observations.
