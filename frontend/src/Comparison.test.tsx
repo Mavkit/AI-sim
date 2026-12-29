@@ -211,3 +211,37 @@ it('compares complete matched arms and clears stale deltas on selection', async 
   fireEvent.click(screen.getByText('Match agents'))
   await screen.findByText('Settings differ')
 })
+
+it('verifies a specific study checkpoint on demand and labels a custom allocation', async () => {
+  const get = vi.fn(async (url: string) =>
+    Response.json(
+      url.includes('validation')
+        ? {
+            verified_checkpoints: 25,
+            turns_per_agent: 6,
+            reference_allocation: false,
+            duration_reached: true,
+            groups: [],
+          }
+        : {
+            id: 'test',
+            study: '002',
+            start: 0,
+            end: 24,
+            facets: {},
+            people: [],
+            groups: [],
+            readonly: true,
+          },
+    ),
+  )
+  vi.stubGlobal('fetch', get)
+  render(<Comparison id="test" tick={24} />)
+  fireEvent.click(screen.getByText('Compare model groups'))
+  fireEvent.click(await screen.findByText('Verify replay and equal turns'))
+  expect(get).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByText('Verify study'))
+  await screen.findByText(/25 checkpoints verified/)
+  expect(screen.getByText(/Custom allocation/)).toBeDefined()
+  expect(get.mock.calls[1][0]).toBe('/api/runs/test/validation?end=24')
+})

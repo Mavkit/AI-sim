@@ -9,14 +9,17 @@ import psycopg
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import Field
 
+from genesis.coordination import exclusive_inference
 from genesis.gateway import GatewayError, Ollama
 from genesis.store import Store
 from genesis.world import Record, Short
 
 from .comparison import compare
 from .matched import router as matched_router
+from .validation import router as validation_router
 
 router = APIRouter()
+router.include_router(validation_router)
 router.include_router(matched_router)
 REPORTS = Path(__file__).resolve().parents[1] / ".genesis" / "reports"
 
@@ -124,6 +127,7 @@ OBSERVER_PROMPT = (
 )
 
 
+@exclusive_inference()
 def analyze(
     uid: UUID,
     request: Request,
