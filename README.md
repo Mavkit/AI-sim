@@ -96,3 +96,7 @@ For scheduled changes include `"interventions": [{"tick": 12, "location": "sprin
 ## Voluntary governance
 
 Set `"institutions": true` in an Island configuration to permit local councils, enterprises and clubs. This only makes the actions available. The initial world has no memberships, treasury, levy or office. The charter proposer chooses majority or unanimity. A second adult must join before a charter takes effect. Votes authorize amendments, resource levies, grants, election and recall. Automatic collections affect only participating members at that site. Treasury balances are separate from personal inventory. Use matching control trials with the flag off.
+
+In **New trial**, choose **Allow organizations and contracts**. Inspect the **Institutions** tab for local membership, public funds, votes, open orders, and changes involving the selected agent. The [charter protocol](docs/governance.md) and [market protocol](docs/market.md) describe permissions and deadlines. Eligible adults may post escrow-backed sales, hire another agent to harvest supplies, or offer a secured loan. Orders last 24 hours. A borrower has 48 hours to return the principal at the original site before forfeiting the collateral.
+
+The [trading post configuration](experiments/commons-study.json) puts six adults with distinct starting goals at the same site. It is a targeted experimental condition. It does not prescribe actions. Use a copy with institutions disabled for a control.

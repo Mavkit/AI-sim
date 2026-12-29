@@ -6,7 +6,7 @@ from typing import Literal, Protocol, Self
 
 from pydantic import Field, ValidationError, model_validator
 
-from . import commons, governance, social
+from . import commons, governance, market, social
 from .gateway import OPTIONS, GatewayError
 from .world import Experiment, Record, Resource, World, perceive
 
@@ -39,6 +39,14 @@ class Proposal(Record):
         "oppose",
         "contribute",
         "disburse",
+        "list_goods",
+        "buy",
+        "lend",
+        "borrow",
+        "repay",
+        "post_job",
+        "work",
+        "cancel",
     ]
     organization: str | None = Field(default=None, pattern=r"^a[0-9]{3}$")
     kind: Literal["club", "enterprise", "council"] | None = None
@@ -63,6 +71,14 @@ class Proposal(Record):
         expected = {
             "move": {"target"},
             "rest": set(),
+            "post_job": {"resource", "requested"},
+            "list_goods": {"resource", "requested"},
+            "lend": {"resource", "requested"},
+            "buy": {"target"},
+            "work": {"target"},
+            "borrow": {"target"},
+            "repay": {"target"},
+            "cancel": set(),
             "found": {"title", "kind", "rule"},
             "enlist": {"organization"},
             "resign": {"organization"},
@@ -117,6 +133,7 @@ class Proposal(Record):
         return self
 
 
+MARKET = {*market.POSTINGS, *market.TAKE.values(), "repay", "cancel"}
 GOVERNANCE = {
     "found",
     "enlist",
@@ -160,6 +177,8 @@ def apply(world: World, actor: str, p: Proposal, *, audit: dict | None = None) -
             return "cannot_consume"
         agent.inventory[item] -= 1
         agent.needs[item] = max(0, agent.needs[item] - 50)
+    elif p.action in MARKET:
+        return market.apply(world, actor, p)
     elif p.action in GOVERNANCE:
         return governance.apply(world, actor, p) if world.institutions else "disabled"
     elif p.action in COMMONS:
@@ -206,6 +225,7 @@ def available(context: dict) -> dict:
     alternatives = list(choices.items())
     if "organizations" in context:
         alternatives.extend(governance.choices(context))
+        alternatives.extend(market.choices(context))
     for action, fields in alternatives:
         if any(v == [] for v in fields.values()):
             continue
@@ -307,7 +327,14 @@ def take_turn(world: World, config: Experiment, actor: str, provider: Provider) 
             exclude_none=True, exclude_defaults=True
         )
         peer = proposal.target if proposal.action in SOCIAL else None
-        if proposal.organization and proposal.organization not in {
+        if (
+            proposal.action in MARKET
+            and proposal.target
+            and proposal.target
+            not in {c["issuer"] for c in context.get("contracts", [])}
+        ):
+            event["outcome"] = "no_local_order"
+        elif proposal.organization and proposal.organization not in {
             o["id"] for o in context.get("organizations", [])
         }:
             event["outcome"] = "unknown_organization"
@@ -334,7 +361,16 @@ def take_turn(world: World, config: Experiment, actor: str, provider: Provider) 
                 org_id = proposal.organization or actor
                 prior = world.organizations.get(org_id)
                 event["organization_before"] = prior.model_dump() if prior else None
+            if proposal.action in MARKET and world.institutions:
+                issuer = proposal.target or actor
+                contract = world.contracts.get(issuer)
+                event["contract_before"] = contract.model_dump() if contract else None
             event["outcome"] = apply(world, actor, proposal, audit=event)
+            if "contract_before" in event:
+                updated_contract = world.contracts.get(issuer)
+                event["contract_after"] = (
+                    updated_contract.model_dump() if updated_contract else None
+                )
             if "organization_before" in event:
                 active = world.organizations.get(org_id)
                 event["organization_after"] = active.model_dump() if active else None
@@ -382,6 +418,13 @@ def take_turn(world: World, config: Experiment, actor: str, provider: Provider) 
     memory = {k: event[k] for k in ("tick", "location", "proposal", "outcome")}
     if "exchange" in event:
         memory["proposal"] = {**event["proposal"], **event["exchange"]}
+    if event.get("contract_before") and event["outcome"] == "accepted":
+        memory["proposal"] = {
+            **event["proposal"],
+            **{key: event["contract_before"][key] for key in ("resource", "requested")},
+        }
+    if "levy" in event:
+        memory["levy"] = event["levy"]
     agent.remember(memory)
     return event
 
@@ -396,6 +439,7 @@ def advance(
     events = []
     if world.institutions:
         events.extend(governance.expire(world))
+        events.extend(market.expire(world))
     for change in config.interventions:
         if change.tick == world.tick:
             stock = world.sites[change.location].stock

@@ -7,7 +7,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import commons, governance, social
+from . import commons, governance, market, social
 from .commons import Storehouse
 from .memory import Memory
 
@@ -132,6 +132,7 @@ class Agent(Record):
 
 class World(Record):
     institutions: bool = False
+    contracts: dict[str, market.Contract] = Field(default_factory=dict)
     organizations: dict[str, governance.Organization] = Field(default_factory=dict)
     storehouses: bool = False
     commons: dict[Location, Storehouse] = Field(default_factory=dict)
@@ -272,6 +273,10 @@ def perceive(world: World, actor: str, limit: int = 4) -> dict:
         "recall": recalled,
     }
     if world.institutions:
+        context["contracts"] = market.view(world, actor)
+        context["contract_terms"] = (
+            "Post list_goods for sale, lend for collateral, post_job for harvest. Escrow one resource for 24h. Requested is payment, collateral or harvest. Buy, borrow, work or repay by issuer ID at that site. Repay in 48h or lose collateral."
+        )
         context["organizations"] = governance.view(world, actor)
         context["local_levies"] = governance.levies(world, actor)
         context["can_found"] = actor not in world.organizations

@@ -1,4 +1,8 @@
 import Evidence from './Evidence'
+import Institutions, {
+  type Change,
+  type InstitutionsState,
+} from './Institutions'
 import { useEffect, useId, useState } from 'react'
 import {
   ArrowRight,
@@ -53,7 +57,7 @@ type Agent = {
   memory?: { observations: Observation[]; episodes: Episode[] }
   bonds?: Record<string, Bond>
 }
-type Decision = {
+type Decision = Change & {
   actor: string
   tick: number
   location: string
@@ -77,7 +81,7 @@ type Storehouse = {
   materials: Scores
 }
 type Snapshot = {
-  state: {
+  state: InstitutionsState & {
     agents: Agents
     tick: number
     sites?: Sites
@@ -729,17 +733,23 @@ function Trial({ snapshot }: { snapshot: Snapshot }) {
         </div>
         <div className="card">
           <div className="tabs">
-            {['Timeline', 'Memory', 'Relationships', 'Conversations'].map(
-              (name) => (
-                <button
-                  key={name}
-                  aria-pressed={tab === name}
-                  onClick={() => setTab(name)}
-                >
-                  {name}
-                </button>
-              ),
-            )}
+            {[
+              'Timeline',
+              'Memory',
+              'Relationships',
+              'Conversations',
+              ...(snapshot.state.organizations || snapshot.state.contracts
+                ? ['Institutions']
+                : []),
+            ].map((name) => (
+              <button
+                key={name}
+                aria-pressed={tab === name}
+                onClick={() => setTab(name)}
+              >
+                {name}
+              </button>
+            ))}
           </div>
           <div
             className="ins-scroll"
@@ -748,7 +758,13 @@ function Trial({ snapshot }: { snapshot: Snapshot }) {
             role="region"
             aria-label={tab + ' for ' + agents[id].name}
           >
-            {tab === 'Memory' ? (
+            {tab === 'Institutions' ? (
+              <Institutions
+                id={id}
+                state={snapshot.state}
+                events={snapshot.events}
+              />
+            ) : tab === 'Memory' ? (
               <Memory agents={agents} agent={agents[id]} />
             ) : tab === 'Relationships' ? (
               <Relationships id={id} agents={agents} choose={select} />

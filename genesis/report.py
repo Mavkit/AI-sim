@@ -60,6 +60,16 @@ def metrics(state: dict, events: list[dict]) -> dict[str, int | float]:
         "treasury_units": sum(
             sum(o["treasury"].values()) for o in state.get("organizations", {}).values()
         ),
+        "sales": actions["buy"],
+        "jobs": actions["work"],
+        "loans": actions["borrow"],
+        "repayments": actions["repay"],
+        "defaults": sum(
+            e.get("source") == "market"
+            and (e.get("proposal") or {}).get("action") == "default"
+            for e in events
+        ),
+        "escrow_units": len(state.get("contracts", {})),
         "motions": actions["motion"],
         "votes": actions["support"] + actions["oppose"],
         "disbursements": actions["disburse"],
@@ -140,7 +150,7 @@ def csv_events(events: list[dict]) -> str:
     )
     for event in events:
         proposal = event.get("proposal") or {}
-        exchange = event.get("exchange") or {}
+        exchange = event.get("exchange") or event.get("contract_before") or {}
         row = [event.get(k) for k in base]
         row.extend(exchange.get(k, proposal.get(k)) for k in action)
         row.extend((event.get("usage") or {}).get(k) for k in usage)
@@ -187,6 +197,9 @@ def markdown(run_id: str, config: dict, state: dict, events: list[dict]) -> str:
             )
     examples = {}
     for event in events:
+        if event.get("source") == "market" and event["proposal"]["action"] == "default":
+            examples.setdefault("default", event)
+    for event in events:
         if event.get("source", "model") not in ("model", "routine"):
             continue
         examples.setdefault("first", event)
@@ -210,6 +223,11 @@ def markdown(run_id: str, config: dict, state: dict, events: list[dict]) -> str:
             ["First recorded example for each nonzero category follows the count.", ""]
         )
         for key, metric, label in (
+            ("buy", "sales", "Sales settled"),
+            ("work", "jobs", "Harvest jobs completed"),
+            ("borrow", "loans", "Loans accepted"),
+            ("repay", "repayments", "Loans repaid"),
+            ("default", "defaults", "Collateral forfeitures"),
             ("motion", "motions", "Motions"),
             ("ballot", "votes", "Ballots"),
             ("levy_collected", "levies", "Levies collected"),
