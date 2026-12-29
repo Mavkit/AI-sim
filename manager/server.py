@@ -93,6 +93,10 @@ def status():
 
 
 def guard_models(config: Experiment):
+    if any(
+        n.startswith("provider:") for n in (config.model, *config.assignments.values())
+    ):
+        raise RuntimeError("The dashboard runs native local Ollama models only")
     names = {config.assignments.get(a, config.model) for a in island(config).agents}
     for name in names:
         native.guard(name)

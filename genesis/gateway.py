@@ -28,6 +28,9 @@ OPTIONS = {"num_ctx": 4096, "num_predict": 192, "temperature": 0.7}
 class GatewayError(Exception):
     """Failure without provider response contents or private observations."""
 
+    cost_micros: int | None = None
+    budget_blocked = False
+
     def __init__(self, message: str, attempts: int = 0, latency_ms: int = 0):
         super().__init__(message)
         self.attempts = attempts

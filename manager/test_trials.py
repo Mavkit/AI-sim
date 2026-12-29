@@ -239,3 +239,10 @@ def test_scenarios(client, monkeypatch):
                 "/api/trials", json={**body, "institutions": False}
             ).json()["id"]
             assert not client.get("/api/runs/" + uid).json()["state"]["organizations"]
+
+
+def test_dashboard_rejects_provider_aliases():
+    with pytest.raises(RuntimeError, match="native"):
+        server.guard_models(
+            server.BASE.model_copy(update={"assignments": {"a001": "provider:alias"}})
+        )

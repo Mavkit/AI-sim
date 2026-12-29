@@ -56,6 +56,7 @@ def metrics(state: dict, events: list[dict]) -> dict[str, int | float]:
             counts["institutions_built"] += int(_built(event))
 
     return {
+        "cost_micros": state.get("cost_micros", 0),
         "interventions": sum(e.get("source") == "researcher" for e in events),
         "organizations": sum(
             o.get("ratified_at") is not None
