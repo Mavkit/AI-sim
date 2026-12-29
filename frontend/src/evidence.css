@@ -1,0 +1,95 @@
+.evidence {
+  margin-block: 16px;
+}
+.ev-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 24px;
+  margin-top: 12px;
+  padding: 20px;
+  background: #101720;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+}
+.ev-files,
+.evidence form {
+  display: flex;
+  gap: 12px;
+  align-items: end;
+  flex-wrap: wrap;
+  margin-block: 14px;
+}
+.ev-files a {
+  color: var(--mint);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-block: 6px;
+  font-size: 14px;
+}
+.ev-files + small {
+  margin-bottom: 24px;
+}
+.evidence label {
+  margin: 8px 0;
+}
+.evidence form label {
+  margin: 0;
+}
+.evidence input {
+  display: block;
+  background: #0f161f;
+  padding: 9px;
+  margin-top: 6px;
+  border-radius: 8px;
+  border: 1px solid #354456;
+  font: inherit;
+  width: 120px;
+}
+.ev-scroll {
+  margin-top: 12px;
+  max-height: 330px;
+  overflow: auto;
+}
+.evidence table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.evidence th,
+.evidence td {
+  padding: 8px;
+  text-align: right;
+  border-bottom: 1px solid var(--edge);
+}
+.evidence th:first-child {
+  text-align: left;
+}
+.evidence tbody th {
+  font-weight: 400;
+  color: var(--muted);
+}
+.evidence thead th {
+  background: #202d3d;
+  position: sticky;
+  top: 0;
+  font-weight: 500;
+}
+.evidence :focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: -2px;
+}
+@media (max-width: 800px) {
+  .ev-grid {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px;
+  }
+  .evidence th,
+  .evidence td {
+    padding: 6px;
+  }
+  .evidence input {
+    font-size: 16px;
+  }
+}

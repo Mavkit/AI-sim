@@ -171,3 +171,23 @@ def test_voluntary_charter_log_and_control(config):
     assert changes[3]["institution_before"] == changes[3]["institution_after"]
     assert experiment.agents["a002"].inventory["water"] == 3
     assert sum(a.inventory["wood"] for a in experiment.agents.values()) == 3
+
+
+def test_recorded_failures_and_raw_text(config):
+    from genesis.gateway import GatewayError
+    from genesis.replay import Recorded
+
+    class Mixed:
+        def decide(self, context, schema):
+            if context["id"] == "a001":
+                raise GatewayError("offline", 2, 19)
+            if context["id"] == "a002":
+                return "malformed", {}
+            return ' { "action": "rest", "summary": "Wait" } ', {}
+
+    for config.record_responses in (False, True):
+        world = island(config)
+        state, events = advance(world, config, Mixed())
+        assert advance(world, config, Recorded(events)) == (state, events)
+        with pytest.raises(RuntimeError):
+            advance(world, config, Recorded(list(reversed(events))))

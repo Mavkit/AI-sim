@@ -87,3 +87,32 @@ def test_lifecycle(client, monkeypatch):
     assert client.get("/api/trials").json()["runs"][0]["finished"]
     assert client.post(url + "start").status_code == 409
     assert client.post(url + "pause").status_code == 409
+
+
+@pytest.mark.skipif(not os.getenv("TEST_DATABASE_URL"), reason="PostgreSQL required")
+def test_research(client, monkeypatch):
+    from genesis.replay import verify
+
+    monkeypatch.setattr(trials, "DSN", os.environ["TEST_DATABASE_URL"])
+    monkeypatch.setattr(
+        trials.LocalModels,
+        "decide",
+        lambda *args: ('{"action":"rest","summary":"Observe"}', {}),
+    )
+    uid = client.post("/api/trials", json=payload).json()["id"]
+    assert client.post(f"/api/trials/{uid}/start").is_success
+    root = f"/api/runs/{uid}"
+    assert client.post(root + "/fork", json={"tick": 5}).status_code == 404
+    child = client.post(root + "/fork", json={"tick": 2}).json()["id"]
+    assert client.get(root + "/metrics").json()["accepted"] == 12
+    assert client.post(f"/api/trials/{child}/step").is_success
+    data = client.get(f"/api/runs/{child}/export/json").json()
+    assert data["config"]["parent"] == {"id": uid, "tick": 2}
+    assert len(data["events"]) == 9
+    assert len(client.get(root + "/export/csv").text.splitlines()) == 13
+    assert "12 decisions" in client.get(root + "/export/markdown").text
+    with trials.Store(trials.DSN, readonly=True) as db:
+        assert verify(db, uid, trials.VERSION)["verified_checkpoints"] == 5
+        assert verify(db, child, trials.VERSION)["verified_checkpoints"] == 4
+    monkeypatch.setattr(trials, "READONLY", True)
+    assert client.post(root + "/fork", json={"tick": 2}).status_code == 403
