@@ -256,7 +256,7 @@ def generate(db: Store, run_id: str, days: int) -> Iterator[str]:
     expected = 0
     previous = None
     current = _Window()
-    for tick, state, events in db.history(run_id, cutoff):
+    for tick, state, events in db.history(run_id, cutoff, compact=True):
         if tick != expected or tick > cutoff or state["tick"] != tick:
             raise RuntimeError("Inconsistent checkpoint history")
         expected += 1

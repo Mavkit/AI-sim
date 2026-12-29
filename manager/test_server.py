@@ -140,3 +140,19 @@ def test_attest_installed_conversion(client, monkeypatch):
     assert "verified_munin_digest" not in server.settings()
     client.post("/api/verify", json={"name": server.MUNIN, "digest": "b" * 64})
     assert server.settings()["verified_munin_digest"] == "b" * 64
+
+
+def test_large_population_override(client, monkeypatch):
+    status = client.get("/api/status").json()
+    assert len(status["agents"]) == 20
+    assert status["assignment_slots"][-1] == "a100"
+    for agent in ("a001", "a025", "a100"):
+        assert client.post(
+            "/api/assign", json={"agent": agent, "name": "small"}
+        ).is_success
+    assert len(server.settings()["assignments"]) == 3
+    guard = Mock(side_effect=RuntimeError("Stop before inference"))
+    monkeypatch.setattr(server, "guard_models", guard)
+    with pytest.raises(RuntimeError, match="Stop before inference"):
+        server.run_hour(server.settings())
+    assert guard.call_args.args[0].assignments == {"a001": "small"}

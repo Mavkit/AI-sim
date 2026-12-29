@@ -598,9 +598,10 @@ function Assignment({ host: h, busy, act }: PanelProps) {
         <Users />
         Model assignments
       </h2>
-      <h3>The Island</h3>
+      <h3>New trials</h3>
       <small>
-        {h.agents.length} agents · Default model {h.default_model || 'unset'}
+        Default model {h.default_model || 'unset'} · Overrides apply only to IDs
+        in the new trial.
       </small>
       <label>
         Apply to
@@ -613,7 +614,7 @@ function Assignment({ host: h, busy, act }: PanelProps) {
         >
           <option value="">Entire experiment</option>
           <option value="group">Selected agents</option>
-          {h.agents.map((id) => (
+          {(h.assignment_slots ?? h.agents).map((id) => (
             <option value={id} key={id}>
               {id}
               {h.assignments[id] ? ' · ' + h.assignments[id] : ''}
@@ -623,7 +624,7 @@ function Assignment({ host: h, busy, act }: PanelProps) {
       </label>
       {agent === 'group' && (
         <div className="group">
-          {h.agents.map((id) => (
+          {(h.assignment_slots ?? h.agents).map((id) => (
             <label key={id}>
               <input
                 type="checkbox"
@@ -688,6 +689,8 @@ function Assignment({ host: h, busy, act }: PanelProps) {
         Apply model
       </button>
       <div className="launch">
+        <h3>The Island</h3>
+        <small>Quick start · {h.agents.length} agents</small>
         <button
           className="primary"
           disabled={busy || !h.running || !canRun || !fits}
@@ -725,7 +728,7 @@ export default function App() {
         </div>
       </header>
       <main className="wrap">
-        <h1>Island laboratory</h1>
+        <h1>Simulation laboratory</h1>
         <p>Manage trials, inspect agents and configure native inference.</p>
         {offline && (
           <div role="alert">

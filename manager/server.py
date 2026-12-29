@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SETTINGS = ROOT / ".genesis" / "settings.json"
 BASE = Experiment.model_validate_json((ROOT / "experiments/island.json").read_text())
 AGENTS = list(island(BASE).agents)
+ASSIGNMENT_SLOTS = [f"a{i:03}" for i in range(1, 101)]
 app = FastAPI(title="GENESIS Observer", version="1")
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 job: dict | None = None
@@ -94,6 +95,7 @@ def status():
         "recommended": choices["balanced"],
         "recommendations": choices,
         "registry": REGISTRY,
+        "assignment_slots": ASSIGNMENT_SLOTS,
         "job": job,
         "readonly": trials.READONLY,
         "active": trials.active,
@@ -166,7 +168,9 @@ def run_hour(data: dict) -> str:
         {
             **BASE.model_dump(),
             "model": data["default_model"],
-            "assignments": data["assignments"],
+            "assignments": {
+                k: v for k, v in data["assignments"].items() if k in AGENTS
+            },
         }
     )
     guard_models(config)
@@ -280,9 +284,9 @@ def command(
     global job
     if body.agent is not None and body.agents is not None:
         raise HTTPException(422, "Select either one agent or a group")
-    if (body.agent is not None and body.agent not in AGENTS) or set(
+    if (body.agent is not None and body.agent not in ASSIGNMENT_SLOTS) or set(
         body.agents or []
-    ) - set(AGENTS):
+    ) - set(ASSIGNMENT_SLOTS):
         raise HTTPException(422, "Unknown agent")
     if action in ("import", "pull", "delete", "benchmark", "assign") and not body.name:
         raise HTTPException(422, "Select a model")

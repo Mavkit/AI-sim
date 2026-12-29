@@ -180,10 +180,10 @@ export default function Runner({
   }
 
   return (
-    <section className="runner card" aria-label="Island trials">
+    <section className="runner card" aria-label="Simulation trials">
       <div className="row">
         <h2>
-          <FlaskConical /> Island trials
+          <FlaskConical /> Simulation trials
         </h2>
         {trials?.readonly ? (
           <span className="amber">Observation only</span>
