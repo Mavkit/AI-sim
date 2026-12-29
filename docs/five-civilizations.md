@@ -138,3 +138,11 @@ development branch took 11.35 seconds. All four decisions were accepted
 and recorded replay matched. The three-model attempt stopped at the
 Ministral memory check. Scheduler retries retain the original memory,
 pressure, swap and model-version safeguards.
+
+After merging the shared cold-start retry from PR #35, a three-island v2
+control completed one round in 28.88 seconds. Two agents each used Llama 3.2
+1B, Qwen 3 8B and Ministral 3 8B. The engine accepted five gathers and one move.
+Recorded responses reproduced the final state and ordered events. Reported host
+swap was 2,485,450,178 bytes throughout the six samples. Ollama can underreport
+mapped memory, as explained in [scheduling](scheduling.md). This short control
+does not establish sustained throughput or five-model compatibility.
