@@ -17,6 +17,6 @@ MVP release requires a Compose acceptance run spanning configuration, 20 local-m
 ## Current delivery status
 
 - Phases 0–3 passed their initial milestone gates. The map displays travel connectivity. Actor search covers recent events. Broader social cognition and full-history searches remain extensions.
-- Phase 4 has tested consent-based barter and an optional storehouse charter. Additional production, contracts, organizations and rulemaking remain open.
+- Phase 4 passed the initial gate with optional storehouses, voluntary organizations, voting, treasury rules, collateral loans, sales and paid harvesting. Enterprise orders draw on escrowed treasury assets.
 - Phase 5 has checkpoint branching, replay, comparative metrics, descriptive exports and controlled resource changes. Further work includes additional providers, scheduled reports and a wider range of interventions.
 - Phase 6 has [baseline measurements](../benchmarks/README.md). Remaining gates include additional scenario templates, multi-model trials and unattended real-time endurance tests.

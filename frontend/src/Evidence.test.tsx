@@ -15,7 +15,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function show(readonly = false, fail = false) {
+async function show(readonly = false, fail = false, tick = 6) {
   const request = vi.fn(async (url: string, options: RequestInit) => {
     if (url === '/api/trials') return Response.json({ readonly })
     if (url === '/api/runs')
@@ -34,7 +34,7 @@ async function show(readonly = false, fail = false) {
     return Response.json({}, { status: 404 })
   })
   vi.stubGlobal('fetch', request)
-  render(<Evidence sites={['spring']} id="left" tick={6} />)
+  render(<Evidence sites={['spring']} id="left" tick={tick} />)
   expect(request).not.toHaveBeenCalled()
   fireEvent.click(screen.getByText('Research tools'))
   await screen.findByRole('table')
@@ -128,3 +128,28 @@ it('schedules an explicit shortage only in a new branch', async () => {
     change: { location: 'spring', resource: 'water', quantity: 0 },
   })
 })
+
+it.each([23, 24, 167, 168])(
+  'offers only completed digests at hour %i',
+  async (tick) => {
+    const request = await show(true, false, tick)
+    for (const days of [1, 7]) {
+      const name = days === 1 ? 'Daily digest' : 'Weekly digest'
+      const link = screen.queryByRole('link', { name })
+      if (tick < days * 24) {
+        expect(link).toBeNull()
+        expect(
+          screen.getByText(name + ' available at hour ' + days * 24),
+        ).toBeDefined()
+      } else {
+        expect(link?.getAttribute('href')).toBe(
+          '/api/runs/left/periods/' + days,
+        )
+        expect(link?.hasAttribute('download')).toBe(true)
+      }
+    }
+    expect(request.mock.calls.some(([url]) => url.includes('/periods/'))).toBe(
+      false,
+    )
+  },
+)
