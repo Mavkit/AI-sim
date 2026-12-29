@@ -45,7 +45,7 @@ def log(**fields):
 def main() -> int:
     parser = argparse.ArgumentParser(prog="genesis")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("run", "resume", "export", "fork", "replay"):
+    for name in ("run", "resume", "export", "fork", "replay", "digest"):
         sub = commands.add_parser(name)
         if name == "run":
             sub.add_argument(
@@ -54,6 +54,8 @@ def main() -> int:
             sub.add_argument("--model")
         else:
             sub.add_argument("run_id")
+        if name == "digest":
+            sub.add_argument("--days", type=int, choices=(1, 7), default=1)
         if name == "fork":
             sub.add_argument("--tick", type=int, required=True)
         if name in {"run", "resume"}:
@@ -73,6 +75,12 @@ def main() -> int:
         else:
             run = args.run_id
             spec, state = db.load(run)
+            if args.command == "digest":
+                from .periods import generate
+
+                for report in generate(db, run, args.days):
+                    sys.stdout.write(report)
+                return 0
             if args.command == "replay":
                 from .replay import verify
 

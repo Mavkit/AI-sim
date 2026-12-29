@@ -290,3 +290,32 @@ def download(uid: UUID, kind: Literal["json", "csv", "markdown"]):
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.get("/api/runs/{uid}/periods/{days}")
+def periods(uid: UUID, days: int):
+    from fastapi.responses import StreamingResponse
+    from genesis.periods import generate
+
+    if days not in (1, 7):
+        raise HTTPException(422, "Choose daily or weekly reports")
+    try:
+        with Store(DSN, readonly=True) as db:
+            _, state = db.load(str(uid))
+            if state["tick"] < days * 24:
+                raise HTTPException(409, "No complete period yet")
+    except KeyError as exc:
+        raise HTTPException(404, "Unknown run") from exc
+
+    def stream():
+        with Store(DSN, readonly=True) as db:
+            yield from generate(db, str(uid), days)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/markdown",
+        headers={
+            "Content-Disposition": f'attachment; filename="{uid}-{days}d.md"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
