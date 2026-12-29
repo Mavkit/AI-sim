@@ -459,6 +459,25 @@ def advance(
         events.extend(governance.expire(world))
         events.extend(market.expire(world))
         events.extend(enterprise.expire(world))
+    for route in config.connections:
+        if route.tick == world.tick:
+            world.sites[route.left].routes.append(route.right)
+            world.sites[route.right].routes.append(route.left)
+            events.append(
+                {
+                    "tick": world.tick,
+                    "actor": "researcher",
+                    "source": "researcher",
+                    "trigger": "scheduled",
+                    "location": route.left,
+                    "outcome": "applied",
+                    "proposal": {
+                        "action": "open_route",
+                        "target": route.right,
+                        "summary": f"Opened passage between {route.left} and {route.right}",
+                    },
+                }
+            )
     for change in config.interventions:
         if change.tick == world.tick:
             stock = world.sites[change.location].stock

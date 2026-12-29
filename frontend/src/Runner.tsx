@@ -13,7 +13,14 @@ type Run = {
   max_decisions?: number
   error: string | null
 }
-type Trials = { readonly: boolean; runs: Run[] }
+type Template = Limits & {
+  id: string
+  name: string
+  institutions: boolean
+  storehouses: boolean
+  fixed_population: boolean
+}
+type Trials = { readonly: boolean; runs: Run[]; templates?: Template[] }
 type Action = 'create' | 'start' | 'pause' | 'step'
 type Limits = {
   seed: number
@@ -47,6 +54,7 @@ export default function Runner({
   const [selected, setSelected] = useState('')
   const [pausing, setPausing] = useState<string>()
   const [editing, setEditing] = useState(false)
+  const [scenario, setScenario] = useState('')
   const [pending, setPending] = useState<Action>()
   const [error, setError] = useState('')
   const currentRequest = useRef(0)
@@ -61,7 +69,8 @@ export default function Runner({
       if (
         !response.ok ||
         typeof data?.readonly !== 'boolean' ||
-        !Array.isArray(data.runs)
+        !Array.isArray(data.runs) ||
+        (data.templates !== undefined && !Array.isArray(data.templates))
       )
         throw new Error()
       if (request === currentRequest.current) {
@@ -90,6 +99,9 @@ export default function Runner({
     }
   }, [refresh])
 
+  const templates = trials?.templates ?? []
+  const template = templates.find((t) => t.id === scenario) ?? templates[0]
+  const custom = template && template.id !== templates[0].id
   const runs = trials?.runs ?? []
   const running = runs.find((r) => r.running)
   const run = runs.find((r) => r.id === selected) ?? running ?? runs[0]
@@ -142,13 +154,24 @@ export default function Runner({
       return
     }
     const values = Object.fromEntries(
-      fields.map(([key]) => [key, Number(form.get(key))]),
+      fields.map(([key]) => [
+        key,
+        key === 'population' && template?.fixed_population
+          ? template.population
+          : Number(form.get(key)),
+      ]),
     )
     void send('create', {
       name,
       ...values,
-      ...(form.has('storehouses') ? { storehouses: true } : {}),
-      ...(form.has('institutions') ? { institutions: true } : {}),
+      ...(custom ? { template: template.id } : {}),
+      ...(custom || form.has('storehouses')
+        ? { storehouses: form.has('storehouses') }
+        : {}),
+      ...(custom || form.has('institutions')
+        ? { institutions: form.has('institutions') }
+        : {}),
+      ...(form.has('describe') ? { decision_style: 'menu' } : {}),
     })
   }
 
@@ -166,6 +189,7 @@ export default function Runner({
             aria-expanded={editing}
             disabled={editing ? !!pending : blocked}
             onClick={() => {
+              setScenario('')
               setEditing(!editing)
               setError('')
             }}
@@ -261,38 +285,78 @@ export default function Runner({
       )}
       {editing && !trials?.readonly && (
         <form onSubmit={create}>
-          <label className="optional-institution">
-            <input type="checkbox" name="storehouses" /> Allow voluntary shared
-            storehouses
-          </label>
-          <label className="optional-institution">
-            <input type="checkbox" name="institutions" /> Allow organizations
-            and contracts
-          </label>
-          <div className="runner-fields">
-            <label>
-              Trial name
-              <input
-                name="name"
-                required
-                maxLength={100}
-                defaultValue="The Island"
-              />
+          {template && (
+            <label className="scenario-picker">
+              Scenario
+              <select
+                disabled={!!pending}
+                value={template.id}
+                onChange={(event) => {
+                  setScenario(event.target.value)
+                  setError('')
+                }}
+              >
+                {templates.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
             </label>
-            {fields.map(([key, label, value, min, max]) => (
-              <label key={key}>
-                {label}
+          )}
+          <div key={template?.id}>
+            <label className="optional-institution">
+              <input
+                type="checkbox"
+                name="storehouses"
+                defaultChecked={template?.storehouses}
+              />{' '}
+              Allow voluntary shared storehouses
+            </label>
+            <label className="optional-institution">
+              <input
+                type="checkbox"
+                name="institutions"
+                defaultChecked={template?.institutions}
+              />{' '}
+              Allow organizations and contracts
+            </label>
+            <div className="runner-fields">
+              <label>
+                Trial name
                 <input
-                  name={key}
-                  type="number"
+                  name="name"
                   required
-                  min={min}
-                  max={max}
-                  defaultValue={value}
+                  maxLength={100}
+                  defaultValue={custom ? template.name : 'The Island'}
                 />
               </label>
-            ))}
+              {fields.map(([key, label, value, min, max]) => (
+                <label key={key}>
+                  {label}
+                  <input
+                    name={key}
+                    type="number"
+                    required
+                    min={min}
+                    max={max}
+                    defaultValue={template?.[key] ?? value}
+                    disabled={
+                      key === 'population' && template?.fixed_population
+                    }
+                  />
+                </label>
+              ))}
+            </div>
+            {template?.fixed_population && (
+              <small className="scenario-fixed">
+                This scenario has a fixed population of {template.population}.
+              </small>
+            )}
           </div>
+          <label className="optional-institution">
+            <input type="checkbox" name="describe" /> Describe available actions
+          </label>
           <div className="row">
             <small>
               {ready

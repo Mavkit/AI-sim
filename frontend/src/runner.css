@@ -122,3 +122,15 @@
   margin: 0;
   accent-color: var(--mint);
 }
+.runner .scenario-picker {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 18px;
+}
+.runner .scenario-fixed {
+  margin-bottom: 16px;
+}
+.runner-fields input:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+}
