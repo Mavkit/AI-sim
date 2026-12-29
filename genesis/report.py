@@ -47,6 +47,10 @@ def metrics(state: dict, events: list[dict]) -> dict[str, int | float]:
         else:
             counts["accepted"] += 1
             actions[event["proposal"]["action"]] += 1
+            if event["proposal"]["action"] == "fulfill":
+                actions[
+                    {"hire": "work", "vend": "buy"}[event["order_before"]["action"]]
+                ] += 1
             counts["levies"] += int("levy" in event)
             counts["relationship_changes"] += int(bool(event.get("relationship")))
             counts["institutions_built"] += int(_built(event))
@@ -69,7 +73,7 @@ def metrics(state: dict, events: list[dict]) -> dict[str, int | float]:
             and (e.get("proposal") or {}).get("action") == "default"
             for e in events
         ),
-        "escrow_units": len(state.get("contracts", {})),
+        "escrow_units": len(state.get("contracts", {})) + len(state.get("orders", {})),
         "motions": actions["motion"],
         "votes": actions["support"] + actions["oppose"],
         "disbursements": actions["disburse"],
@@ -150,7 +154,12 @@ def csv_events(events: list[dict]) -> str:
     )
     for event in events:
         proposal = event.get("proposal") or {}
-        exchange = event.get("exchange") or event.get("contract_before") or {}
+        exchange = (
+            event.get("exchange")
+            or event.get("contract_before")
+            or event.get("order_before")
+            or {}
+        )
         row = [event.get(k) for k in base]
         row.extend(exchange.get(k, proposal.get(k)) for k in action)
         row.extend((event.get("usage") or {}).get(k) for k in usage)
@@ -205,6 +214,11 @@ def markdown(run_id: str, config: dict, state: dict, events: list[dict]) -> str:
         examples.setdefault("first", event)
         if event["outcome"] == "accepted":
             examples.setdefault(event["proposal"]["action"], event)
+            if event["proposal"]["action"] == "fulfill":
+                examples.setdefault(
+                    {"hire": "work", "vend": "buy"}[event["order_before"]["action"]],
+                    event,
+                )
             if event["proposal"]["action"] in {"support", "oppose"}:
                 examples.setdefault("ballot", event)
             if event.get("levy"):

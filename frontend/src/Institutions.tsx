@@ -36,6 +36,16 @@ type Contract = {
 export type InstitutionsState = {
   organizations?: Record<string, Organization>
   contracts?: Record<string, Contract>
+  orders?: Record<
+    string,
+    {
+      action: string
+      author: string
+      resource: string
+      requested: string
+      posted_at: number
+    }
+  >
 }
 export type Change = {
   organization_before?: Organization | null
@@ -90,6 +100,7 @@ export default function Institutions({ state, events, id }: Props) {
       if (
         e.outcome !== 'accepted' &&
         e.source !== 'governance' &&
+        e.source !== 'enterprise' &&
         e.source !== 'market'
       )
         return false
@@ -149,6 +160,20 @@ export default function Institutions({ state, events, id }: Props) {
                     .join(' · ')}
                 </dd>
               </div>
+              {state.orders?.[founder] && (
+                <div>
+                  <dt>Enterprise order</dt>
+                  <dd>
+                    {state.orders[founder].action === 'hire'
+                      ? 'Wage'
+                      : 'For sale'}{' '}
+                    · 1 {state.orders[founder].resource} for 1{' '}
+                    {state.orders[founder].requested} · posted by{' '}
+                    {name(state.orders[founder].author)} · expires at hour{' '}
+                    {state.orders[founder].posted_at + 24}
+                  </dd>
+                </div>
+              )}
               <div>
                 <dt>Levy</dt>
                 <dd>{o.levy ?? 'None'}</dd>
@@ -261,7 +286,9 @@ export default function Institutions({ state, events, id }: Props) {
           <div key={i} className="ins-entry">
             <small>
               Hour {e.tick} · {e.location} ·{' '}
-              {e.source === 'market' || e.source === 'governance'
+              {e.source === 'enterprise' ||
+              e.source === 'market' ||
+              e.source === 'governance'
                 ? 'Automatic'
                 : name(e.actor)}
             </small>

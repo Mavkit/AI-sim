@@ -204,6 +204,8 @@ def apply(world: World, actor: str, p: Proposal) -> str:
         return "membership_required"
     elif p.action == "resign":
         if len(org.members) == 1:
+            if key in world.orders:
+                return "order_pending"
             if any(org.treasury.values()):
                 return "treasury_not_empty"
             del world.organizations[key]
@@ -383,7 +385,13 @@ def choices(context: dict) -> list[tuple[str, dict]]:
             continue
         targets = [actor, *row["nearby"]]
         funds = sorted(k for k, v in row["treasury"].items() if v)
-        if not funds or row["members"] > 1:
+        if row["members"] > 1 or (
+            not funds
+            and not any(
+                order["organization"] == key
+                for order in context.get("enterprise_orders", [])
+            )
+        ):
             options.append(("resign", base))
         if held:
             options.append(("contribute", {**base, "resource": held}))
