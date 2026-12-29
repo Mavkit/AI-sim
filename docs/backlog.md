@@ -42,6 +42,8 @@ Already implemented for reuse are the single-writer Island engine, seeded adult 
 |11|Validation|Partial. Test isolation, recovery, conflicts, UI and staged local rollout before long trials.|
 |12|Documentation|Partial. Record architecture decisions, reproducibility controls, actual measurements and unresolved gates.|
 
+[Local validation](munin.md) covers four qualified models and a replayed four-agent day. GPT-OSS remains installed pending memory headroom and individual validation. Keep the five-model rollout open under #22.
+
 ## 006 · [The Five Civilizations](https://github.com/Mavkit/AI-sim/issues/32)
 
 004 runs separate Island copies. Keep the existing study compiler, grouped scheduler,

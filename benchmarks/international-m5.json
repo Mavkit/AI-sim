@@ -1,0 +1,122 @@
+{
+  "host": "Apple M5, 32 GiB",
+  "ollama": "0.40.26",
+  "probes": {
+    "llama3.2:1b": {
+      "trials": 2,
+      "calls": 20,
+      "failures": 0,
+      "probes": {
+        "instructions": 0.125,
+        "memory": 0.0,
+        "social": 1.0,
+        "negotiation": 0.0,
+        "planning": 0.5,
+        "personality": 0.5,
+        "recovery": 0.0
+      },
+      "most_frequent_action_share": 0.65,
+      "tokens_per_second": 67.46273773003456,
+      "decode_tokens_per_second": 74.25371877543357,
+      "prompt_tokens_per_second": 8786.225071106022,
+      "load_ms": 0.40132705,
+      "ttft_ms": 60.13902289560065,
+      "first_load_ms": 0.377583,
+      "latency_ms": 658.1410937942564,
+      "memory": 1510389841,
+      "reliability": 1.0,
+      "quality": 0.25,
+      "accepted": 1.0,
+      "digest": "baf6a787fdffd633537aa2eb51cfd54cb93ff08e28040095462bb63daf552878"
+    },
+    "qwen3:8b": {
+      "trials": 2,
+      "calls": 20,
+      "failures": 0,
+      "probes": {
+        "instructions": 1.0,
+        "memory": 1.0,
+        "social": 1.0,
+        "negotiation": 0.0,
+        "planning": 1.0,
+        "personality": 1.0,
+        "recovery": 0.0
+      },
+      "most_frequent_action_share": 0.4,
+      "tokens_per_second": 17.374110235543636,
+      "decode_tokens_per_second": 23.003608648189502,
+      "prompt_tokens_per_second": 1166.1437878213328,
+      "load_ms": 54.38982505,
+      "ttft_ms": 471.8183228978887,
+      "first_load_ms": 1079.572083,
+      "latency_ms": 1928.1562938092975,
+      "memory": 5059295313,
+      "reliability": 1.0,
+      "quality": 0.8,
+      "accepted": 1.0,
+      "digest": "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41"
+    },
+    "ministral-3:8b": {
+      "trials": 2,
+      "calls": 20,
+      "failures": 0,
+      "probes": {
+        "instructions": 0.875,
+        "memory": 0.0,
+        "social": 1.0,
+        "negotiation": 0.0,
+        "planning": 1.0,
+        "personality": 0.0,
+        "recovery": 0.0
+      },
+      "most_frequent_action_share": 0.35,
+      "tokens_per_second": 17.65698938678365,
+      "decode_tokens_per_second": 21.547945607104758,
+      "prompt_tokens_per_second": 1049.2552942115444,
+      "load_ms": 64.42682715,
+      "ttft_ms": 524.5502706995467,
+      "first_load_ms": 1280.444708,
+      "latency_ms": 2905.36505834898,
+      "memory": 1398517266,
+      "reliability": 1.0,
+      "quality": 0.55,
+      "accepted": 1.0,
+      "digest": "1922accd5827ebe6829e536369195db25eaf664528dc66206d646ea3bb386b71"
+    },
+    "munin-ministral3:8b": {
+      "trials": 2,
+      "calls": 20,
+      "failures": 0,
+      "probes": {
+        "instructions": 0.625,
+        "memory": 1.0,
+        "social": 1.0,
+        "negotiation": 0.0,
+        "planning": 1.0,
+        "personality": 0.5,
+        "recovery": 0.5
+      },
+      "most_frequent_action_share": 0.4,
+      "tokens_per_second": 16.11314147179508,
+      "decode_tokens_per_second": 22.127326771169677,
+      "prompt_tokens_per_second": 999.1189681656997,
+      "load_ms": 39.037827050000004,
+      "ttft_ms": 535.6013146083569,
+      "first_load_ms": 773.139792,
+      "latency_ms": 1970.4413354513235,
+      "memory": 5127578582,
+      "reliability": 1.0,
+      "quality": 0.65,
+      "accepted": 1.0,
+      "digest": "44949b0bb88857efd7f3140445da3e16a01324a8cf70db5f38a9457d7a156878"
+    }
+  },
+  "conversion": {
+    "base": "munin-ministral3-8B-Q4_K_M.gguf",
+    "modelfile_sha256": "8c2c3ff8e22b4fe8dd82d39c6e7a6a0b862c75d3048c4453c71df20632e8f0b9",
+    "file_digest": "sha256:b2e92db7658ba7f23fafc99259ed35e39585dc4920313bda4cd3fe748175f220",
+    "digest": "44949b0bb88857efd7f3140445da3e16a01324a8cf70db5f38a9457d7a156878",
+    "source_revision": "d7f8d5308dc2cf3a1f3585140fde90a90b372676",
+    "converter_revision": "4855beff56b2e741b77ff71b808f42189af8df03"
+  }
+}

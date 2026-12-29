@@ -42,7 +42,7 @@ The repeated benchmark produced 20 valid, executable actions in 20 calls, 6 goal
 
 A separate in-memory study with seed 41, three adults, storehouses and institutions enabled, two hourly decision rounds and serial inference took 5.242 seconds. All six actions settled, four gathers and two moves. Pressure remained normal and swap readings were stable at 2,491,479,490 bytes. Neither validation changed saved preferences, experiments or manager scores. Run the manager benchmark to qualify the current model version.
 
-The remaining four models were absent. Real mixed-model throughput, memory behavior when switching, and longer studies remain unverified. Synthetic scheduler tests cover grouping, recovery, digest changes, concurrency and memory stops.
+Only Llama was installed at the initial check. See [subsequent native validation](munin.md) for the expanded inventory and remaining limits. Synthetic scheduler tests cover grouping, recovery, digest changes, concurrency and memory stops.
 
 ## Coordination across native worktrees
 
