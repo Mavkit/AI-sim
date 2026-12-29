@@ -27,3 +27,16 @@ Two four-hour runs on the same native llama3.2:1b installation used [the trading
 | Menu | `e8c5fbce-7a33-4c29-8bc5-259217bdc472` | 6 charter proposals, 6 enlistments, 1 gather | 2 clubs, 1 council, 1 enterprise |
 
 An interaction triggered an extra decision in the menu run. Two more enterprise proposals remained pending. Each condition has one sample. The menu changes multiple prompt features and sampling is stochastic. This pilot motivates replication and does not establish causality or spontaneous formation in an unprimed population.
+
+## PostgreSQL recovery and report timing
+
+The Apple M5 host ran PostgreSQL 17 in Docker Desktop. The test used 20 synthetic social agents for 30 virtual days, one decision per agent per hour, seed 41 and both institution flags enabled. Each day opened a new connection and rebuilt the world from PostgreSQL. On 29 boundaries the next hour was computed and discarded before reconnecting. All 14,400 committed decisions were accepted. Offline replay matched all 721 checkpoints. Both passes generated 30 daily and four weekly reports.
+
+| Query | Write and recover (s) | Replay (s) | Both report streams (s) |
+|---|---:|---:|---:|
+| Full checkpoint and events | 10.72 | 7.18 | 2.47 |
+| Checkpoint tick and events for reports | 11.08 | 7.45 | 0.38 |
+
+These are single measurements. The smaller query avoids transferring whole agent histories for each report. Replay still reads full state. This exercise covers simulated lost work and database reconnection. It does not test host failure, actual process termination, real-time month-long operation or model performance.
+
+To repeat, set TEST_DATABASE_URL to a disposable PostgreSQL database with permission to create schemas and run `GENESIS_SOAK_DAYS=30 python -m pytest -qs tests/test_recovery_soak.py`. The fixture removes its isolated schema afterward. CI uses one day.

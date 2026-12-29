@@ -247,14 +247,14 @@ class Store:
         return str(child)
 
     def history(
-        self, run_id: str, through: int
+        self, run_id: str, through: int, *, compact: bool = False
     ) -> Iterator[tuple[int, dict, list[dict]]]:
         with self._db.transaction(), self._db.cursor(name="genesis_history") as cursor:
             cursor.execute(
-                """SELECT c.tick,c.state,coalesce((
+                """SELECT c.tick,CASE WHEN %s THEN jsonb_build_object('tick', c.state->'tick') ELSE c.state END,coalesce((
                 SELECT jsonb_agg(e.payload ORDER BY e.ordinal) FROM genesis_events e
                 WHERE e.run_id=c.run_id AND e.tick=c.tick),'[]'::jsonb)
                 FROM genesis_checkpoints c WHERE c.run_id=%s AND c.tick<=%s ORDER BY c.tick""",
-                (UUID(run_id), through),
+                (compact, UUID(run_id), through),
             )
             yield from cursor
