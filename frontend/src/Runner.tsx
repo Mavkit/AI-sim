@@ -27,7 +27,7 @@ type Trials = {
   runs: Run[]
   templates?: Template[]
 }
-type Action = 'create' | 'start' | 'pause' | 'step'
+type Action = 'create' | 'start' | 'pause' | 'step' | 'stop'
 type Limits = {
   seed: number
   population: number
@@ -116,7 +116,7 @@ export default function Runner({
   const locked = !trials || trials.readonly || !!pending
   const blocked = locked || offline || busy || !!running
   async function send(action: Action, body: Record<string, unknown> = {}) {
-    if (action === 'pause' ? locked : blocked) return
+    if (action === 'pause' || action === 'stop' ? locked : blocked) return
     if (
       action === 'start' &&
       run.name.startsWith('006') &&
@@ -155,7 +155,7 @@ export default function Runner({
             ? result.detail
             : 'Trial command failed. Check your inputs.',
         )
-      if (action === 'pause') setPausing(run.id)
+      if (action === 'pause' || action === 'stop') setPausing(run.id)
       if (action === 'create') {
         setEditing(false)
         setSelected(result.id ?? result.run_id ?? '')
@@ -270,17 +270,28 @@ export default function Runner({
           {!trials?.readonly && (
             <div className="runner-actions">
               {run.running ? (
-                <button
-                  disabled={locked || pausing === run.id}
-                  onClick={() => send('pause')}
-                >
-                  <Pause />
-                  {pausing === run.id
-                    ? 'Pausing…'
-                    : run.name.startsWith('006')
-                      ? 'Pause and save checkpoint'
-                      : 'Pause trial'}
-                </button>
+                <>
+                  <button
+                    disabled={locked || pausing === run.id}
+                    onClick={() => send('pause')}
+                  >
+                    <Pause />
+                    {pausing === run.id
+                      ? 'Pausing…'
+                      : run.name.startsWith('006')
+                        ? 'Pause and save checkpoint'
+                        : 'Pause trial'}
+                  </button>
+                  {run.name.startsWith('006') && (
+                    <button
+                      disabled={locked || pausing === run.id}
+                      onClick={() => send('stop')}
+                      title="Finish the active calls and return to the last committed checkpoint. Pending responses are reused on resume."
+                    >
+                      Stop at last checkpoint
+                    </button>
+                  )}
+                </>
               ) : (
                 <>
                   <button

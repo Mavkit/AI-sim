@@ -30,6 +30,7 @@ export type Atlas = {
 }
 export type Research = {
   rows: MapOf<MapOf<number | string | null>>
+  matches?: MapOf<number>
   timeline: MapOf<[number, string, string, string][]>
   routes: [string, string][]
   exchanges: [string, string][]
@@ -55,6 +56,8 @@ export default function Archipelago({
   choose,
   id,
   research,
+  page = 0,
+  turn,
   search,
   seek,
 }: {
@@ -65,6 +68,8 @@ export default function Archipelago({
   choose: (key: string) => void
   id: string
   research?: Research
+  page?: number
+  turn?: (n: number) => void
   search: (q: string) => void
   seek: (tick: number) => void
 }) {
@@ -77,6 +82,8 @@ export default function Archipelago({
     Object.keys(agents).filter((k) => a.origins[k] === g && !(k in a.deaths))
   const visible = new Set(members(fog).flatMap((k) => a.visited[k]))
   const reports = new Set(members(fog).flatMap((k) => a.reports[k] ?? []))
+  const present = new Set(members(fog).map((k) => agents[k].location))
+  const current = (s: string) => !fog || present.has(s)
   const allowed = (s: string) => !fog || visible.has(s)
   const position = (coast: string) => {
     const angle =
@@ -107,27 +114,29 @@ export default function Archipelago({
             ))}
           </select>
         </label>
-        <label>
-          Overlay
-          <select value={overlay} onChange={(e) => show(e.target.value)}>
-            {[
-              'Population',
-              'Model',
-              'Inventory',
-              'Technology',
-              'Contacts',
-              'Claims',
-              'Knowledge',
-              'Minerals',
-              'Settlements',
-              'Exchanges',
-              'Migrations',
-              'Conflict sites',
-            ].map((o) => (
-              <option key={o}>{o}</option>
-            ))}
-          </select>
-        </label>
+        {!fog && (
+          <label>
+            Overlay
+            <select value={overlay} onChange={(e) => show(e.target.value)}>
+              {[
+                'Population',
+                'Model',
+                'Inventory',
+                'Technology',
+                'Contacts',
+                'Claims',
+                'Knowledge',
+                'Minerals',
+                'Settlements',
+                'Exchanges',
+                'Migrations',
+                'Conflict sites',
+              ].map((o) => (
+                <option key={o}>{o}</option>
+              ))}
+            </select>
+          </label>
+        )}
         <button onClick={() => zoom('')}>Fit world</button>
       </div>
       <svg
@@ -166,57 +175,62 @@ export default function Archipelago({
             .filter((s) => s.endsWith(coast.slice(-5)) && allowed(s))
             .sort()
           if (!land.length) return null
-          const here = Object.keys(agents).filter((k) =>
-            land.includes(agents[k].location),
+          const here = Object.keys(agents).filter(
+            (k) =>
+              land.includes(agents[k].location) && current(agents[k].location),
           )
-          const label = (
-            {
-              Exchanges:
-                (research?.exchanges.filter((pair) => pair.includes(coast))
-                  .length ?? 0) + ' trade links',
-              Migrations:
-                (research?.migrations.filter((pair) => pair.includes(coast))
-                  .length ?? 0) + ' settlement links',
-              'Conflict sites':
-                (research?.conflicts.filter((s) => land.includes(s)).length ??
-                  0) + ' contested sites',
-              Population: here.length + ' present',
-              Model:
-                models[Object.keys(a.origins).find((k) => a.origins[k] === g)!],
-              Inventory:
-                here.reduce(
-                  (sum, k) =>
-                    sum +
-                    Object.values(agents[k].inventory).reduce(
-                      (v, n) => v + n,
+          const label = fog
+            ? here.length + ' in view'
+            : (
+                {
+                  Exchanges:
+                    (research?.exchanges.filter((pair) => pair.includes(coast))
+                      .length ?? 0) + ' trade links',
+                  Migrations:
+                    (research?.migrations.filter((pair) => pair.includes(coast))
+                      .length ?? 0) + ' settlement links',
+                  'Conflict sites':
+                    (research?.conflicts.filter((s) => land.includes(s))
+                      .length ?? 0) + ' contested sites',
+                  Population: here.length + ' present',
+                  Model:
+                    models[
+                      Object.keys(a.origins).find((k) => a.origins[k] === g)!
+                    ],
+                  Inventory:
+                    here.reduce(
+                      (sum, k) =>
+                        sum +
+                        Object.values(agents[k].inventory).reduce(
+                          (v, n) => v + n,
+                          0,
+                        ),
                       0,
-                    ),
-                  0,
-                ) + ' units',
-              Technology:
-                [...new Set(here.flatMap((k) => a.artifacts[k] ?? []))].join(
-                  ', ',
-                ) || 'No artifacts',
-              Contacts:
-                Object.keys(a.contacts)
-                  .filter((p) => p.split('-').includes(g))
-                  .join(' · ') || 'No contact',
-              Claims:
-                land
-                  .map((s) => a.claims[s])
-                  .filter(Boolean)
-                  .join(', ') || 'Unclaimed',
-              Knowledge:
-                new Set(members(g).flatMap((k) => a.visited[k])).size +
-                ' sites seen',
-              Minerals:
-                land.reduce((v, s) => v + (a.minerals[s] ?? 0), 0) +
-                ' minerals',
-              Settlements:
-                Object.values(a.settlements).filter((s) => land.includes(s))
-                  .length + ' homes',
-            } as MapOf<string>
-          )[overlay]
+                    ) + ' units',
+                  Technology:
+                    [
+                      ...new Set(here.flatMap((k) => a.artifacts[k] ?? [])),
+                    ].join(', ') || 'No artifacts',
+                  Contacts:
+                    Object.keys(a.contacts)
+                      .filter((p) => p.split('-').includes(g))
+                      .join(' · ') || 'No contact',
+                  Claims:
+                    land
+                      .map((s) => a.claims[s])
+                      .filter(Boolean)
+                      .join(', ') || 'Unclaimed',
+                  Knowledge:
+                    new Set(members(g).flatMap((k) => a.visited[k])).size +
+                    ' sites seen',
+                  Minerals:
+                    land.reduce((v, s) => v + (a.minerals[s] ?? 0), 0) +
+                    ' minerals',
+                  Settlements:
+                    Object.values(a.settlements).filter((s) => land.includes(s))
+                      .length + ' homes',
+                } as MapOf<string>
+              )[overlay]
           return (
             <g
               key={coast}
@@ -259,12 +273,14 @@ export default function Archipelago({
                   >
                     <title>
                       {s} ·{' '}
-                      {Object.entries(sites[s].stock)
-                        .map(([key, n]) => key + ' ' + n)
-                        .join(' · ')}
+                      {!current(s)
+                        ? 'Previously visited'
+                        : Object.entries(sites[s].stock)
+                            .map(([key, n]) => key + ' ' + n)
+                            .join(' · ')}
                     </title>
                     <text fontSize="10" fill="#ccddd9">
-                      {s.split('_')[0]} {people.length || ''}
+                      {s.split('_')[0]} {current(s) ? people.length || '' : '·'}
                     </text>
                     {people.map((k, j) => (
                       <circle
@@ -297,7 +313,10 @@ export default function Archipelago({
           {[...reports].filter((s) => !visible.has(s)).join(', ') || 'None'}
         </p>
       )}
-      {site && allowed(site) && sites[site] && (
+      {site && allowed(site) && !current(site) && (
+        <p>{site} · previously visited, current conditions unknown</p>
+      )}
+      {site && allowed(site) && current(site) && sites[site] && (
         <div>
           <h4>
             {site} ·{' '}
@@ -321,8 +340,9 @@ export default function Archipelago({
       <small>
         Click an island to zoom or a dot to inspect an agent. Dashed lines show
         completed crossings. Exchanges and migrations link origins for trades
-        and foreign settlements. Geography filters visited sites only. Overlays
-        and evidence remain researcher-only.
+        and foreign settlements. In geographic perspective, dots and stock
+        appear only where a living member is present. Evidence below always
+        covers the whole world.
       </small>
       {Object.entries(a.contacts).map(([pair, c]) => (
         <p key={pair}>
@@ -391,13 +411,33 @@ export default function Archipelago({
         <button>Search history</button>
       </form>
       <small>
-        First 100 matching events per origin through this checkpoint. Select an
-        event to inspect its hour.
+        Up to 100 events per origin on each page. Select an event to inspect its
+        hour.
       </small>
+      {turn && (
+        <div className="row">
+          <button disabled={!page} onClick={() => turn(page - 1)}>
+            Previous events
+          </button>
+          Page {page + 1}
+          <button
+            disabled={
+              !Object.values(research?.matches ?? {}).some(
+                (n) => n > (page + 1) * 100,
+              )
+            }
+            onClick={() => turn(page + 1)}
+          >
+            Next events
+          </button>
+        </div>
+      )}
       <div className="arch-history">
         {groups.map((g) => (
           <div key={g}>
-            <h4>Origin {g}</h4>
+            <h4>
+              Origin {g} · {research?.matches?.[g] ?? 0}
+            </h4>
             {research?.timeline[g]?.map(([hour, k, title, site], i) => (
               <button key={i} onClick={() => seek(hour)}>
                 h{hour} · {k}

@@ -127,6 +127,13 @@ VERBS = {
 }
 
 
+def study_prompt(language: str) -> str:
+    return (
+        SYSTEM_PROMPT
+        + f" Use {language} for communication. Keep schema keys and action identifiers unchanged."
+    )
+
+
 def build_messages(
     context: dict, schema: dict, system: str = SYSTEM_PROMPT
 ) -> list[dict]:

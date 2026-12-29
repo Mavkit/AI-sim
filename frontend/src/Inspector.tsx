@@ -937,7 +937,8 @@ function Trial({
 }) {
   const { agents, tick } = snapshot.state
   const ids = Object.keys(agents).sort()
-  const [id, select] = useState(ids[0])
+  const [selected, select] = useState(ids[0])
+  const id = agents[selected] ? selected : ids[0]
   const [tab, setTab] = useState('Timeline')
   if (!id) return <small>No agents in this checkpoint.</small>
   return (
@@ -1051,13 +1052,16 @@ function Global({
   choose: (key: string) => void
 }) {
   const [q, search] = useState('')
+  const [page, turn] = useState(0)
   const result = useRead<Research>(
     '/api/runs/' +
       encodeURIComponent(run) +
       '/civilizations?end=' +
       snapshot.state.tick +
       '&q=' +
-      encodeURIComponent(q),
+      encodeURIComponent(q) +
+      '&page=' +
+      page,
     0,
   )
   return (
@@ -1071,7 +1075,12 @@ function Global({
         id={id}
         choose={choose}
         research={result?.data}
-        search={search}
+        page={page}
+        turn={turn}
+        search={(value) => {
+          turn(0)
+          search(value)
+        }}
         seek={seek}
       />
     </>

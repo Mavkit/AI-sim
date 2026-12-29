@@ -6,12 +6,14 @@ from statistics import mean
 from .comparison import compare, ratio
 
 
-def project(initial, state, events, elapsed, query=""):
+def project(initial, state, events, elapsed, query="", page=0):
     atlas = state["atlas"]
     origin = atlas["origins"]
     totals = defaultdict(Counter)
     first = defaultdict(dict)
     history = defaultdict(list)
+    matches = Counter()
+    milestones = defaultdict(set)
     routes = set()
     exchanges = set()
     migrations = set()
@@ -39,6 +41,9 @@ def project(initial, state, events, elapsed, query=""):
                     [
                         action,
                         stage,
+                        event.get("project"),
+                        p.get("kind"),
+                        p.get("rule"),
                         event.get("artifact"),
                         p.get("title"),
                         (event.get("invitation") or {}).get("pact"),
@@ -52,7 +57,7 @@ def project(initial, state, events, elapsed, query=""):
             if event.get("first_contact"):
                 label += " · first contact " + ", ".join(event["first_contact"])
             if (
-                action in ("accept", "buy", "fulfill", "work")
+                action in ("accept", "buy", "buy_method", "fulfill", "work")
                 and dest in origin
                 and origin[dest] != civ
             ):
@@ -76,6 +81,10 @@ def project(initial, state, events, elapsed, query=""):
                     atlas["projects"].get(event.get("project"), {}).get("owner", actor)
                 )
                 totals[origin[owner]][stage] += 1
+                if stage == "validated" and any(
+                    i != owner for i in event.get("contributors", [])
+                ):
+                    totals[origin[owner]]["collaborative validations"] += 1
                 first[origin[owner]].setdefault("first " + stage + " hour", hour)
             if event.get("artifact") == "water transport":
                 first[civ].setdefault("first maritime hour", hour)
@@ -83,6 +92,24 @@ def project(initial, state, events, elapsed, query=""):
             c["food produced"] += event.get("food_produced", 0)
             if action == "gather" and p.get("resource") == "food":
                 c["food gathered"] += 1
+            if event.get("revision_of"):
+                label += " · revision of " + event["revision_of"]
+            if event.get("learned_from"):
+                if origin[event["learned_from"]] != civ:
+                    c["cross-origin adoptions"] += 1
+                label += " · taught by " + event["learned_from"]
+            if (event.get("organization_after") or {}).get("ratified_at") == hour and (
+                event.get("organization_before") or {}
+            ).get("ratified_at") is None:
+                org = event["organization_after"]
+                label += " · ratified " + org["kind"] + " " + org["title"]
+            if action == "death" and not any(
+                v == civ
+                and atlas["deaths"].get(k, hour + 1) > hour
+                and atlas["births"].get(k, {}).get("hour", 0) <= hour
+                for k, v in origin.items()
+            ):
+                label += " · population collapse"
             if (
                 action in ("rest", "consume", "move", "gather", "say")
                 and not event.get("first_contact")
@@ -97,12 +124,22 @@ def project(initial, state, events, elapsed, query=""):
                     for i in pair.split("-")
                 ],
             }:
+                kind = (
+                    action,
+                    stage,
+                    (event.get("invitation") or {}).get("pact"),
+                    p.get("kind"),
+                    event.get("artifact"),
+                )
+                title = ("First · " if kind not in milestones[group] else "") + label
+                milestones[group].add(kind)
                 if (
                     query.casefold()
-                    in f"{actor} {label} {event['location']}".casefold()
-                    and len(history[group]) < 100
+                    in f"{hour} {actor} {title} {event['location']}".casefold()
                 ):
-                    history[group].append([hour, actor, label, event["location"]])
+                    if matches[group] // 100 == page:
+                        history[group].append([hour, actor, title, event["location"]])
+                    matches[group] += 1
 
     data = compare({"assignments": origin}, initial, state, record(), elapsed)
     rows = {}
@@ -165,6 +202,9 @@ def project(initial, state, events, elapsed, query=""):
                     "food produced",
                     "settle",
                     "design",
+                    "revise",
+                    "collaborative validations",
+                    "cross-origin adoptions",
                     "test",
                     "assist",
                     "validated",
@@ -172,6 +212,7 @@ def project(initial, state, events, elapsed, query=""):
                     "unsupported",
                     "adopted",
                     "teach",
+                    "buy_method",
                     "travel",
                     "cross-origin exchanges",
                     "dispute",
@@ -185,6 +226,7 @@ def project(initial, state, events, elapsed, query=""):
     return {
         "rows": rows,
         "timeline": history,
+        "matches": matches,
         "routes": sorted(routes),
         "exchanges": sorted(exchanges),
         "migrations": sorted(migrations),

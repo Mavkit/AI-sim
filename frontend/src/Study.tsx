@@ -264,10 +264,10 @@ export default function Study({
               </select>
             </label>
             <label>
-              Capability effort overrides (replace registry)
+              Capability registry (optional JSON replacement)
               <input
                 name="capabilities"
-                placeholder="Default registry · JSON"
+                placeholder='{"storage":{"effort":2,"materials":{"wood":1}}}'
               />
             </label>
           </div>

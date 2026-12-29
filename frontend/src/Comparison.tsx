@@ -456,15 +456,12 @@ function Panel({ id, tick }: { id: string; tick: number }) {
           </table>
         </div>
       </details>
-      {measured === query &&
-        data.study &&
-        !data.study.startsWith('archipelago-') &&
-        data.end > 0 && (
-          <>
-            <Validation key={id + data.end} id={id} end={data.end} />
-            <Matched id={id} end={data.end} />
-          </>
-        )}
+      {measured === query && data.study && data.end > 0 && (
+        <>
+          <Validation key={id + data.end} id={id} end={data.end} />
+          <Matched id={id} end={data.end} />
+        </>
+      )}
       {measured === query && data.start < data.end && (
         <Observer key={data.start + '-' + data.end} data={data} />
       )}

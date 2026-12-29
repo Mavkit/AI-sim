@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from time import time
+from time import sleep, time
 
 import httpx
 
@@ -81,6 +81,10 @@ def _validate(host, loaded, digests):
     return inventory
 
 
+class CapacityError(RuntimeError):
+    pass
+
+
 def _capacity(
     name, host, loaded, inventory, memory_limit_gib, context_limit, concurrency, peak
 ):
@@ -98,7 +102,7 @@ def _capacity(
         estimate = required + extra
         if estimate <= cap and estimate - resident <= free:
             return width
-    raise RuntimeError(f"Insufficient memory for {name} at this context limit.")
+    raise CapacityError(f"Insufficient memory for {name} at this context limit.")
 
 
 def check_observer(name: str, digest: str, memory_limit_gib: int | None):
@@ -118,6 +122,7 @@ class Scheduler:
         if not all(config.model_digests.get(name) for name in self.names):
             raise ValueError("All study models require pinned digests.")
         self.path = PENDING / (_key(str(run_id)) + ".json") if run_id else None
+        self.cancelled = None
         self.previous = None
         self.initial_swap = None
         self.peaks = {}
@@ -192,7 +197,7 @@ class Scheduler:
                 groups.setdefault(name, []).append(i)
 
         loaded = _resident()
-        self._check(_inventory(), loaded)
+        inventory = self._check(_inventory(), loaded)
 
         def invoke(i):
             try:
@@ -200,16 +205,41 @@ class Scheduler:
             except GatewayError as exc:
                 return exc
 
-        for name in sorted(groups, key=lambda n: n not in loaded):
+        # Keep resident groups first, then load the largest cold group while
+        # headroom is highest. Settlement order remains independent of loading.
+        def priority(name):
+            return (
+                name not in loaded,
+                -inventory[name]["required"] if config.geography else 0,
+            )
+
+        for name in sorted(groups, key=priority):
+            switched = False
             if self.previous and self.previous != name and self.previous in loaded:
                 _unload(self.previous)
+                switched = True
                 loaded = _resident()
             self.previous = name
             indices = groups[name]
             while indices:
+                if self.cancelled and self.cancelled():
+                    raise RuntimeError(
+                        "Stopped between calls. Saved responses are retained for resume."
+                    )
                 if config.deadline and time() >= config.deadline:
                     raise RuntimeError("Study deadline reached.")
-                width = self._capacity(name, _inventory(), loaded)
+                try:
+                    width = self._capacity(name, _inventory(), loaded)
+                except CapacityError:
+                    if not config.geography or not switched:
+                        raise
+                    # Ollama may acknowledge an unload before macOS reclaims RAM.
+                    # Recheck all pressure, swap, model and cap gates on retry.
+                    switched = False
+                    sleep(1)
+                    loaded = _resident()
+                    continue
+                switched = False
                 # Warm up serially, then size parallel waves from the measured footprint.
                 if name not in loaded:
                     width = 1

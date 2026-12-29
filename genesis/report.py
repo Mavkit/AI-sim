@@ -5,6 +5,7 @@ import io
 import json
 import unicodedata
 from collections import Counter
+from collections.abc import Iterable
 
 
 def _gini(values: list[int]) -> float:
@@ -23,7 +24,7 @@ def _built(event: dict) -> bool:
     ).get("built_at") is not None
 
 
-def metrics(state: dict, events: list[dict]) -> dict[str, int | float]:
+def metrics(state: dict, events: Iterable[dict]) -> dict[str, int | float]:
     agents = {
         k: v
         for k, v in state.get("agents", {}).items()
@@ -33,6 +34,13 @@ def metrics(state: dict, events: list[dict]) -> dict[str, int | float]:
     actions: Counter[str] = Counter()
     counts: Counter[str] = Counter()
     for event in events:
+        if event.get("source") == "researcher":
+            counts["interventions"] += 1
+        if (
+            event.get("source") == "market"
+            and (event.get("proposal") or {}).get("action") == "default"
+        ):
+            counts["defaults"] += 1
         if event.get("source", "model") not in ("model", "routine"):
             continue
         counts["decisions"] += 1
@@ -61,7 +69,7 @@ def metrics(state: dict, events: list[dict]) -> dict[str, int | float]:
 
     return {
         "cost_micros": state.get("cost_micros", 0),
-        "interventions": sum(e.get("source") == "researcher" for e in events),
+        "interventions": counts["interventions"],
         "organizations": sum(
             o.get("ratified_at") is not None
             for o in state.get("organizations", {}).values()
@@ -73,11 +81,7 @@ def metrics(state: dict, events: list[dict]) -> dict[str, int | float]:
         "jobs": actions["work"],
         "loans": actions["borrow"],
         "repayments": actions["repay"],
-        "defaults": sum(
-            e.get("source") == "market"
-            and (e.get("proposal") or {}).get("action") == "default"
-            for e in events
-        ),
+        "defaults": counts["defaults"],
         "escrow_units": len(state.get("contracts", {})) + len(state.get("orders", {})),
         "motions": actions["motion"],
         "votes": actions["support"] + actions["oppose"],
@@ -139,7 +143,7 @@ def _cell(value: object) -> object:
     return clean
 
 
-def csv_events(events: list[dict]) -> str:
+def csv_events(events: list[dict], *, shared: bool = False, header: bool = True) -> str:
     output = io.StringIO(newline="")
     writer = csv.writer(output, quoting=csv.QUOTE_ALL)
     base = (
@@ -166,12 +170,21 @@ def csv_events(events: list[dict]) -> str:
             "birth",
             "control",
         )
-        if any("origin" in e for e in events)
+        if shared or any("origin" in e for e in events)
         else ()
     )
-    writer.writerow(
-        (*base, *action, *usage, *governance, "levy_recipient", "levy_units", *extra)
-    )
+    if header:
+        writer.writerow(
+            (
+                *base,
+                *action,
+                *usage,
+                *governance,
+                "levy_recipient",
+                "levy_units",
+                *extra,
+            )
+        )
     for event in events:
         proposal = event.get("proposal") or {}
         exchange = (
@@ -200,9 +213,65 @@ def _cite(event: dict) -> str:
     return f"(tick {_code(event['tick'])}, actor {_code(event['actor'])})"
 
 
-def markdown(run_id: str, config: dict, state: dict, events: list[dict]) -> str:
+def markdown(run_id: str, config: dict, state: dict, events: Iterable[dict]) -> str:
     experiment = config.get("experiment", config)
-    m = metrics(state, events)
+    examples = {}
+    changes = []
+    citations = {}
+
+    def observe():
+        for event in events:
+            yield event
+            if event.get("source") == "researcher" and "before" in event:
+                changes.append(
+                    f"Researcher intervention {_cite(event)} · {_code(event['location'])} {_code(event['proposal']['resource'])} from {event['before']} to {event['after']}."
+                )
+            if (
+                event.get("source") == "market"
+                and event["proposal"]["action"] == "default"
+            ):
+                examples.setdefault("default", event)
+            if event.get("origin") and event["outcome"] == "accepted":
+                action = event["proposal"]["action"]
+                if action in (
+                    "design",
+                    "travel",
+                    "settle",
+                    "teach",
+                    "contest",
+                    "parent",
+                    "death",
+                    "cultivate",
+                    "enlist",
+                ) or event.get("stage") in ("validated", "failed", "adopted"):
+                    category = event.get("stage") or action
+                    citations.setdefault((event["origin"], category), _cite(event))
+            if event.get("source", "model") not in ("model", "routine"):
+                continue
+            examples.setdefault("first", event)
+            if event["outcome"] == "accepted":
+                examples.setdefault(event["proposal"]["action"], event)
+                if event["proposal"]["action"] == "fulfill":
+                    examples.setdefault(
+                        {"hire": "work", "vend": "buy"}[
+                            event["order_before"]["action"]
+                        ],
+                        event,
+                    )
+                if event["proposal"]["action"] in {"support", "oppose"}:
+                    examples.setdefault("ballot", event)
+                if event.get("levy"):
+                    examples.setdefault("levy_collected", event)
+                if _built(event):
+                    examples.setdefault("built", event)
+                if event.get("relationship"):
+                    examples.setdefault("change", event)
+            elif event["outcome"] == "provider_error":
+                examples.setdefault("error", event)
+            else:
+                examples.setdefault("rejected", event)
+
+    m = metrics(state, observe())
     lines = [
         "# GENESIS research report",
         "",
@@ -220,39 +289,7 @@ def markdown(run_id: str, config: dict, state: dict, events: list[dict]) -> str:
         f"Of {m['model_calls']} model calls, {m['incomplete_usage']} lack complete token counts. Reported input and output total {m['input_tokens']} and {m['output_tokens']} tokens respectively.",
         "",
     ]
-    for event in events:
-        if event.get("source") == "researcher" and "before" in event:
-            lines.append(
-                f"Researcher intervention {_cite(event)} · {_code(event['location'])} {_code(event['proposal']['resource'])} from {event['before']} to {event['after']}."
-            )
-    examples = {}
-    for event in events:
-        if event.get("source") == "market" and event["proposal"]["action"] == "default":
-            examples.setdefault("default", event)
-    for event in events:
-        if event.get("source", "model") not in ("model", "routine"):
-            continue
-        examples.setdefault("first", event)
-        if event["outcome"] == "accepted":
-            examples.setdefault(event["proposal"]["action"], event)
-            if event["proposal"]["action"] == "fulfill":
-                examples.setdefault(
-                    {"hire": "work", "vend": "buy"}[event["order_before"]["action"]],
-                    event,
-                )
-            if event["proposal"]["action"] in {"support", "oppose"}:
-                examples.setdefault("ballot", event)
-            if event.get("levy"):
-                examples.setdefault("levy_collected", event)
-            if _built(event):
-                examples.setdefault("built", event)
-            if event.get("relationship"):
-                examples.setdefault("change", event)
-        elif event["outcome"] == "provider_error":
-            examples.setdefault("error", event)
-        else:
-            examples.setdefault("rejected", event)
-
+    lines.extend(changes)
     if examples:
         lines.extend(
             ["First recorded example for each nonzero category follows the count.", ""]
@@ -331,6 +368,8 @@ def markdown(run_id: str, config: dict, state: dict, events: list[dict]) -> str:
             lines.append(
                 f"- {civ} · living {len(members - atlas['deaths'].keys())} · project stages {_code(dict(projects))}"
             )
+        for (civ, kind), ref in sorted(citations.items()):
+            lines.append(f"- {civ} · first recorded {_code(kind)} {ref}")
         for pair, contact in sorted(atlas["contacts"].items()):
             lines.append(
                 f"- {pair} · first encounter at hour {contact['hour']} between {contact['initiator']} and {contact['witness']}"

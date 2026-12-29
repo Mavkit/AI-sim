@@ -64,6 +64,16 @@ class InitialEnterprise(Record):
     treasury: dict[Resource, Amount]
 
 
+class Capability(Record):
+    effort: int = Field(ge=1, le=20)
+    materials: dict[
+        Literal["food", "water", "wood", "mineral"], Annotated[int, Field(ge=1, le=20)]
+    ] = Field(default_factory=lambda: {"wood": 1}, min_length=1)
+    skill: (
+        Literal["fishing", "carpentry", "foraging", "farming", "navigation"] | None
+    ) = None
+
+
 class Geography(Record):
     distance: int = Field(default=8, ge=1, le=240)
     area: int = Field(default=10, ge=1, le=100)
@@ -76,7 +86,7 @@ class Geography(Record):
     lifespan: int = Field(default=85, ge=69, le=120)
     capabilities: dict[
         Annotated[str, Field(pattern=r"^[a-z][a-z -]{0,23}$")],
-        Annotated[int, Field(ge=1, le=20)],
+        Annotated[int, Field(ge=1, le=20)] | Capability,
     ] = Field(
         default_factory=lambda: dict.fromkeys(
             [
@@ -157,7 +167,7 @@ class Experiment(Record):
     def check_routes(self) -> Self:
         if self.geography:
             if (
-                self.study != "archipelago-v1/006"
+                self.study not in {"archipelago-v1/006", "archipelago-v2/006"}
                 or self.origins.keys() != self.assignments.keys()
                 or len(self.origins) != self.population
                 or self.geography.limit < self.population

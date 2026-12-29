@@ -16,7 +16,7 @@ it('filters geography, selects a resident and seeks to recorded evidence', () =>
         homes: { A: 'beach_1000', B: 'beach_2000' },
         coasts: ['beach_1000', 'beach_2000'],
         origins: { a001: 'A', a002: 'B' },
-        visited: { a001: ['beach_1000'], a002: ['beach_2000'] },
+        visited: { a001: ['beach_1000', 'lake_1000'], a002: ['beach_2000'] },
         reports: {},
         minerals: {},
         claims: {},
@@ -31,7 +31,11 @@ it('filters geography, selects a resident and seeks to recorded evidence', () =>
         a002: { name: 'Bea', location: 'beach_2000', inventory: {} },
       }}
       models={{ a001: 'local', a002: 'local' }}
-      sites={{ beach_1000: { stock: {} }, beach_2000: { stock: {} } }}
+      sites={{
+        lake_1000: { stock: { water: 997 } },
+        beach_1000: { stock: {} },
+        beach_2000: { stock: {} },
+      }}
       research={{
         rows: { A: { living: 1 }, B: { living: 1 } },
         timeline: { A: [[4, 'a001', 'settle', 'beach_1000']] },
@@ -47,6 +51,9 @@ it('filters geography, selects a resident and seeks to recorded evidence', () =>
     target: { value: 'A' },
   })
   expect(screen.queryByRole('button', { name: 'Island B' })).toBeNull()
+  fireEvent.click(screen.getByText(/lake ·/))
+  expect(screen.queryByText(/997/)).toBeNull()
+  expect(screen.getByText(/current conditions unknown/)).toBeTruthy()
   fireEvent.click(screen.getByText(/beach 1/))
   fireEvent.click(screen.getByRole('button', { name: /Ari/ }))
   expect(choose).toHaveBeenCalledWith('a001')

@@ -9,11 +9,14 @@ TERRAIN = ("beach", "forest", "river", "fields", "lake", "mountain")
 ARGS = {
     "idea": {"title", "message"},
     "design": {"title", "target", "message"},
+    "revise": {"title", "target", "message"},
     "test": {"target"},
     "assist": {"target"},
     "produce": {"target"},
     "abandon": {"target"},
     "teach": {"target", "title"},
+    "offer_method": {"target", "title", "requested"},
+    "buy_method": {"target", "title", "resource"},
     "travel": {"target"},
     "settle": set(),
     "cultivate": set(),
@@ -69,7 +72,7 @@ def generate(request, arm):
                 },
             }
     return {
-        "study": "archipelago-v1/006",
+        "study": "archipelago-v2/006",
         "hypothesis": "Observe independent development in a shared environment.",
         "sites": sites,
         "origins": origins,
@@ -119,6 +122,49 @@ def initialize(w, c):
         },
     }
 
+    if c.study == "archipelago-v2/006":
+        w.atlas["protocol"] = 2
+        w.atlas["method_offers"] = {}
+        w.atlas["next_round_size"] = c.population
+
+
+def reserve_round(w, config):
+    """Reserve the next scheduled hour before birthdays or arrivals can expand it."""
+    a = w.atlas
+    if a.get("protocol") != 2:
+        return
+    tick = w.tick + 1
+    if w.tick % config.decision_interval:
+        a["next_round_size"] = 0
+        return
+    year = 24 * a["rules"]["aging_days"]
+    count = 0
+    for k, person in w.agents.items():
+        if k in a["deaths"] or a["passages"].get(k, {}).get("arrival", 0) > tick:
+            continue
+        birthday = (tick - a["births"].get(k, {}).get("hour", 0)) % year == 0
+        if 18 <= person.age + int(birthday) < a["rules"]["lifespan"]:
+            count += 1
+    a["next_round_size"] = count
+
+
+def requirement(rules, fn):
+    spec = rules["capabilities"].get(fn)
+    return (
+        spec
+        if isinstance(spec, dict)
+        else {"effort": spec, "materials": {"wood": 1}, "skill": None}
+    )
+
+
+def method_offers(w, k, peers):
+    loc = w.agents[k].location
+    return {
+        seller: offer
+        for seller, offer in sorted(w.atlas["method_offers"].get(k, {}).items())
+        if seller in peers and offer["site"] == loc and 0 < w.tick - offer["hour"] < 48
+    }
+
 
 def observe(w, k, peers):
     a = w.atlas
@@ -129,6 +175,23 @@ def observe(w, k, peers):
         if p["owner"] == k
         or (p["owner"] in peers and p["location"] == loc and p["stage"] == "proposed")
     }
+    modern = a.get("protocol") == 2
+    if modern:
+        # Rotate older projects into view, keeping local actionable ones first.
+        ordered = sorted(
+            projects,
+            key=lambda i: (
+                projects[i]["location"] != loc,
+                projects[i]["stage"] not in {"validated", "produced", "proposed"},
+                -projects[i]["hour"],
+                i,
+            ),
+        )
+        if len(ordered) > 6:
+            ordered = ordered[:5] + [
+                ordered[5 + w.agents[k].turns % (len(ordered) - 5)]
+            ]
+        projects = {i: projects[i] for i in ordered}
     return {
         "climate": a["rules"]["climate"],
         "terrain": loc.split("_")[0],
@@ -141,7 +204,14 @@ def observe(w, k, peers):
         "methods": a["methods"].get(k, []),
         "artifacts": a["artifacts"].get(k, []),
         "disputes": [p for p in peers if sorted([p, k]) in a["disputes"]],
-        "research": "Idea: title and message. Design: title, target (short physical function), message (hypothesis and test). Test or assist a project by ID with one wood per effort. Produce a validated design by ID with wood. Teach a method by title to a peer. Claims in conversation are unverified.",
+        "research": "Idea: title and message. Design: title, target (short function), message (hypothesis and test). Revise: target an existing project, supply new title and test. Tests and production each spend listed materials. Testing may require a skilled collaborator. Teach a method by title or offer it for one item. Offers expire in 48 hours. Claims in conversation are unverified."
+        if modern
+        else "Idea: title and message. Design: title, target (short physical function), message (hypothesis and test). Test or assist a project by ID with one wood per effort. Produce a validated design by ID with wood. Teach a method by title to a peer. Claims in conversation are unverified.",
+        **(
+            {"revision": True, "method_offers": method_offers(w, k, peers)}
+            if modern
+            else {}
+        ),
         "growth": a["rules"]["growth"],
         "terms": "Pact titles describe voluntary terms for the participants only. A family pact permits either adult to initiate parenthood when growth is enabled. Use abstract simulated effects only. Never describe weapons or attack plans.",
     }
@@ -154,6 +224,11 @@ def choices(context):
     yield "design", {"title": None, "target": None, "message": None}
     for i, p in local["projects"].items():
         own = p["owner"] == context["id"]
+        if local.get("revision"):
+            if own and p["stage"] not in ("idea", "unsupported"):
+                yield "revise", {"target": [i], "title": None, "message": None}
+            if p["location"] != context["self"]["location"]:
+                continue
         if p["stage"] == "proposed":
             yield "test" if own else "assist", {"target": [i]}
             if own:
@@ -163,6 +238,24 @@ def choices(context):
     for method in local["methods"]:
         yield "produce", {"target": [method]}
         yield "teach", {"target": list(peers), "title": [method]}
+        if local.get("revision"):
+            yield (
+                "offer_method",
+                {
+                    "target": list(peers),
+                    "title": [method],
+                    "requested": ["food", "water", "wood"],
+                },
+            )
+    for seller, offer in local.get("method_offers", {}).items():
+        yield (
+            "buy_method",
+            {
+                "target": [seller],
+                "title": [offer["method"]],
+                "resource": [offer["price"]],
+            },
+        )
     if "water transport" in local["artifacts"] and local["terrain"] == "beach":
         yield "travel", {"target": ["east", "west"]}
     if "agriculture" in local["artifacts"] and local["terrain"] == "fields":
@@ -216,9 +309,22 @@ def act(w, k, p, e):
     methods = a["methods"].setdefault(k, [])
     items = a["artifacts"].setdefault(k, [])
     rng = Random(f"{a['seed']}:{w.tick}:{k}:{verb}")
-    if verb in ("idea", "design"):
+    modern = a.get("protocol") == 2
+    if verb in ("idea", "design", "revise"):
         fn = (t or "").lower()
-        fn = ALIASES.get(fn, fn)
+        if verb == "revise":
+            prev = projects.get(t)
+            if (
+                not modern
+                or not prev
+                or prev["owner"] != k
+                or prev["stage"] in ("unsupported", "idea")
+                or prev["hour"] >= w.tick
+            ):
+                return "unknown_project"
+            fn = prev["function"]
+        elif not modern or fn not in g["capabilities"]:
+            fn = ALIASES.get(fn, fn)
         stage = (
             "idea"
             if verb == "idea"
@@ -237,8 +343,23 @@ def act(w, k, p, e):
             "stage": stage,
             "effort": 0,
             "contributors": [],
-            "required": g["capabilities"].get(fn),
+            "required": requirement(g, fn)["effort"],
         }
+        if modern:
+            spec = requirement(g, fn)
+            if stage == "proposed":
+                projects[key].update(
+                    materials=spec["materials"], skill=spec.get("skill")
+                )
+            if verb == "revise":
+                projects[key]["revision_of"] = t
+                e["revision_of"] = t
+            # Conditions are observations, not causal attributions.
+            e["conditions"] = {
+                "climate": g["climate"],
+                "needs": dict(person.needs),
+                "inventory": dict(stock),
+            }
         e.update(project=key, stage=stage)
     elif verb in ("test", "assist", "produce", "abandon"):
         project = projects.get(t)
@@ -263,9 +384,28 @@ def act(w, k, p, e):
         if verb == "abandon":
             project["stage"] = "abandoned"
         else:
-            if not stock["wood"]:
-                return "needs_wood"
-            stock["wood"] -= 1
+            spec = requirement(g, t if learned else project["function"])
+            if (
+                verb != "produce"
+                and spec.get("skill")
+                and person.skill != spec["skill"]
+            ):
+                return "needs_skill"
+            for item, units in sorted(spec["materials"].items()):
+                remaining = (
+                    a["minerals"].get(loc, 0)
+                    if item == "mineral"
+                    else stock.get(item, 0)
+                )
+                if remaining < units:
+                    return "needs_" + item
+            for item, units in spec["materials"].items():
+                if item == "mineral":
+                    a["minerals"][loc] -= units
+                else:
+                    stock[item] -= units
+            if modern:
+                e["spent"] = spec["materials"]
             if verb == "produce":
                 fn = t if learned else project["function"]
                 if fn not in items:
@@ -294,6 +434,8 @@ def act(w, k, p, e):
                         else "failed"
                     )
                     project["hour"] = w.tick
+                    if modern:
+                        e["contributors"] = list(project["contributors"])
         e.update(
             project=t,
             stage=("adopted" if "learned_from" in e else "replicated")
@@ -347,7 +489,40 @@ def act(w, k, p, e):
         if not other or t == k or other.location != loc:
             return "invalid_recipient"
         pair = sorted([k, t])
-        if verb == "teach":
+        if verb == "offer_method" and modern:
+            if p.title not in methods:
+                return "unknown_method"
+            offers = a["method_offers"].setdefault(t, {})
+            if k in offers and w.tick - offers[k]["hour"] < 48:
+                return "offer_pending"
+            offers[k] = {
+                "hour": w.tick,
+                "site": loc,
+                "price": p.requested,
+                "method": p.title,
+            }
+        elif verb == "buy_method" and modern:
+            offer = method_offers(w, k, [t]).get(t)
+            if (
+                not offer
+                or offer["method"] != p.title
+                or offer["price"] != p.resource
+                or p.title not in a["methods"].get(t, [])
+            ):
+                return "no_matching_offer"
+            if p.title in methods:
+                return "already_known"
+            if not stock.get(p.resource, 0):
+                return "insufficient_payment"
+            stock[p.resource] -= 1
+            other.inventory[p.resource] += 1
+            methods.append(p.title)
+            a["taught"].setdefault(k, {})[p.title] = t
+            del a["method_offers"][k][t]
+            e["method_purchase"] = offer
+        elif verb in ("buy_method", "offer_method"):
+            return "disabled"
+        elif verb == "teach":
             if p.title not in methods:
                 return "unknown_method"
             known = a["methods"].setdefault(t, [])
@@ -465,6 +640,15 @@ def clock(w):
             person.age += 1
             if person.age >= a["rules"]["lifespan"]:
                 a["deaths"][k] = w.tick
+                if a.get("protocol") == 2:
+                    for peer in list(person.pacts):
+                        w.agents[peer].pacts.pop(k, None)
+                    person.pacts.clear()
+                    a["disputes"] = [pair for pair in a["disputes"] if k not in pair]
+                    a["claims"] = {
+                        loc: owner for loc, owner in a["claims"].items() if owner != k
+                    }
+                    a["settlements"].pop(k, None)
                 old = person.location
                 person.location = "deceased"
                 if a["passages"].pop(k, None):

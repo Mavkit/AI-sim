@@ -236,3 +236,219 @@ def test_shared_control_and_evidence(config, monkeypatch):
         assert data["rows"]["A"]["decisions"] == hour
     for kind in ["csv", "json", "markdown"]:
         assert client.get(f"/api/runs/{run}/export/{kind}").is_success
+
+
+def test_shared_registry_and_revision(config):
+    c = config(
+        geography={
+            "capabilities": {
+                "storage": {
+                    "effort": 2,
+                    "materials": {"water": 1, "wood": 2},
+                    "skill": "carpentry",
+                }
+            }
+        }
+    )
+    w = island(c)
+    owner = w.agents["a001"]
+    owner.skill = "farming"
+    peer = w.agents["a002"]
+    peer.skill = "carpentry"
+    do(w, "design", title="Cache", target="storage", message="Measure capacity")
+    w.tick = 1
+    assert do(w, "test", target="a001-0") == "needs_skill"
+    before = dict(peer.inventory)
+    assert do(w, "assist", "a002", target="a001-0") == "needs_wood"
+    assert peer.inventory == before
+    peer.inventory["wood"] = 2
+    assert do(w, "assist", "a002", target="a001-0") == "accepted"
+    assert peer.inventory["wood"] == 0 and peer.inventory["water"] == 1
+    assert (
+        do(w, "revise", "a003", title="Copy", target="a001-0", message="retry")
+        == "unknown_project"
+    )
+    assert (
+        do(w, "revise", title="Cache II", target="a001-0", message="test load")
+        == "accepted"
+    )
+    revision = w.atlas["projects"]["a001-1"]
+    assert revision["revision_of"] == "a001-0" and revision["effort"] == 0
+    assert revision["stage"] == "proposed" and not w.atlas["artifacts"]["a001"]
+
+
+def test_history_pages(config):
+    w = island(config()).model_dump()
+    log = [
+        {
+            "actor": "a001",
+            "tick": hour,
+            "source": "model",
+            "location": w["agents"]["a001"]["location"],
+            "outcome": "accepted",
+            "proposal": {"action": "idea", "title": "Log"},
+        }
+        for hour in range(1, 103)
+    ]
+    data = project(w, w, log, 102, "log", page=1)
+    assert data["matches"]["A"] == 102
+    assert [entry[0] for entry in data["timeline"]["A"]] == [101, 102]
+    assert len(project(w, w, log, 102, "first")["timeline"]["A"]) == 1
+
+
+@pytest.mark.skipif(not os.getenv("TEST_DATABASE_URL"), reason="PostgreSQL required")
+def test_shared_matching_and_review(config):
+    from .matched import matched, shared_events
+    from .validation import validate
+
+    class Gather:
+        def __init__(self, c):
+            self.config = c
+
+        def decide(self, ctx, schema):
+            return (
+                '{"action":"gather","resource":"wood","repeat":true,"summary":"Collect"}',
+                {
+                    "model": self.config.model_for(ctx["id"]),
+                    "digest": "pin",
+                    "input_tokens": 8,
+                    "output_tokens": 8,
+                },
+            )
+
+    with Store(os.environ["TEST_DATABASE_URL"]) as db:
+        runs = []
+        for names in (["one", "two"], ["two", "one"]):
+            c = config(islands=names)
+            w = island(c)
+            run = db.create(
+                {"version": VERSION, "experiment": c.model_dump()}, w.model_dump()
+            )
+            runs.append(run)
+            for _ in range(2):
+                w, events = advance(w, c, Gather(c))
+                db.commit(run, w.tick, w.model_dump(), events)
+            audit = validate(db, run, 2)
+            assert audit["scheduled_rounds"] == 2
+            assert all(
+                g["routine_turns"] == 2 and g["decisions"] == 4 for g in audit["groups"]
+            )
+            bad = list(db.events(run))
+            bad[0]["usage"]["digest"] = "wrong"
+            with pytest.raises(ValueError, match="attribution"):
+                list(shared_events(bad, c.model_dump(), w.model_dump()))
+        pair = matched(db, *runs, 2)
+        assert pair["founders_only"] and len(pair["transitions"]) == 2
+
+
+def test_original_shared_protocol(config):
+    c = config().model_copy(update={"study": "archipelago-v1/006"})
+    w = island(c)
+    assert "protocol" not in w.atlas
+    after, events = advance(w, c, Rest())
+    assert all("revision" not in e["observation"]["local"] for e in events)
+    assert advance(w, c, Recorded(events)) == (after, events)
+
+
+@pytest.mark.skipif(not os.getenv("TEST_DATABASE_URL"), reason="PostgreSQL required")
+def test_streaming_exports_and_stop(config, monkeypatch):
+    import csv
+    import io
+
+    from fastapi.testclient import TestClient
+
+    from . import trials
+
+    monkeypatch.setattr(trials, "DSN", os.environ["TEST_DATABASE_URL"])
+    monkeypatch.setattr(server, "guard_models", lambda config: None)
+    c = config(duration_hours=40)
+    w = island(c)
+    with Store(trials.DSN) as db:
+        run = db.create(
+            {"experiment": c.model_dump(), "version": VERSION}, w.model_dump()
+        )
+        for _ in range(27):
+            w, events = advance(w, c, Rest())
+            db.commit(run, w.tick, w.model_dump(), events)
+    client = TestClient(
+        server.app, base_url="http://localhost:8765", headers={"X-Genesis": "1"}
+    )
+    url = f"/api/runs/{run}"
+    events = client.get(url + "/export/json").json()["events"]
+    assert "actions" in events[0]["observation"]
+    assert len(events) == 270 and events[-1]["tick"] == 27
+    csv_rows = list(csv.DictReader(io.StringIO(client.get(url + "/export/csv").text)))
+    assert [(int(row["tick"]), row["actor"]) for row in csv_rows] == [
+        (e["tick"], e["actor"]) for e in events
+    ]
+    assert "270 decisions" in client.get(url + "/export/markdown").text
+    assert client.get(url + "/metrics").json()["decisions"] == 270
+
+    def interrupt(self, reqs):
+        assert client.post(f"/api/trials/{run}/stop").is_success
+        return [Rest().decide(*req) for req in reqs]
+
+    monkeypatch.setattr(LocalModels, "decide_many", interrupt)
+    assert client.post(f"/api/trials/{run}/step").is_success
+    assert client.get(url).json()["state"]["tick"] == 27
+    trials.stop.clear()
+    trials.pause.clear()
+
+
+def test_private_method_sale_and_material_validation(config):
+    w = island(
+        config(
+            geography={
+                "capabilities": {
+                    "storage": {"effort": 1, "materials": {"mineral": 1, "wood": 1}}
+                }
+            }
+        )
+    )
+    w.atlas["methods"]["a001"] = ["storage"]
+    assert (
+        do(w, "offer_method", target="a002", title="storage", requested="food")
+        == "accepted"
+    )
+    purchase = {"target": "a001", "title": "storage", "resource": "food"}
+    assert do(w, "buy_method", "a002", **purchase) == "no_matching_offer"
+    assert "storage" not in w.atlas["methods"].get("a002", [])
+    w.tick = 1
+    assert do(w, "buy_method", "a003", **purchase) == "invalid_recipient"
+    assert (
+        do(w, "buy_method", "a002", **{**purchase, "resource": "water"})
+        == "no_matching_offer"
+    )
+    assert do(w, "buy_method", "a002", **purchase) == "accepted"
+    assert do(w, "buy_method", "a002", **purchase) == "no_matching_offer"
+    assert [w.agents[k].inventory["food"] for k in ("a001", "a002")] == [3, 1]
+    assert not w.atlas["artifacts"]["a002"]
+    assert do(w, "produce", "a002", target="storage") == "needs_mineral"
+    w.tick = 2
+    loc = next(
+        s for s in w.sites[w.agents["a002"].location].routes if s.startswith("mountain")
+    )
+    do(w, "move", "a002", target=loc)
+    before = w.atlas["minerals"][loc]
+    assert do(w, "produce", "a002", target="storage") == "needs_wood"
+    assert w.atlas["minerals"][loc] == before
+    do(w, "gather", "a002", resource="wood")
+    assert do(w, "produce", "a002", target="storage") == "accepted"
+    assert w.atlas["minerals"][loc] == before - 1
+
+
+def test_next_round_reserves_birthdays_and_arrivals(config):
+    from genesis.archipelago import reserve_round
+    from genesis.engine import exhausted
+
+    c = config(geography={"aging_days": 1}, max_tokens=40960)
+    w = island(c)
+    w.tick = 23
+    w.agents["a001"].age = 17
+    w.atlas["passages"]["a002"] = {"arrival": 24}
+    w.tokens = 1
+    reserve_round(w, c)
+    assert w.atlas["next_round_size"] == 10 and exhausted(w, c)
+    w.atlas["passages"]["a002"]["arrival"] = 25
+    reserve_round(w, c)
+    assert w.atlas["next_round_size"] == 9 and not exhausted(w, c)

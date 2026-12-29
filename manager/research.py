@@ -25,7 +25,9 @@ REPORTS = Path(__file__).resolve().parents[1] / ".genesis" / "reports"
 
 
 @router.get("/api/runs/{uid}/civilizations")
-def civilizations(uid: UUID, end: int, q: str = Query("", max_length=100)):
+def civilizations(
+    uid: UUID, end: int, q: str = Query("", max_length=100), page: int = Query(0, ge=0)
+):
     from . import trials
     from .civilizations import project
 
@@ -38,9 +40,10 @@ def civilizations(uid: UUID, end: int, q: str = Query("", max_length=100)):
             return project(
                 initial,
                 state,
-                db.events(str(uid), through=end),
+                db.events(str(uid), through=end, compact=True),
                 db.elapsed(str(uid), 0, end),
                 q,
+                page,
             )
     except KeyError as exc:
         raise HTTPException(404, "Shared checkpoint unavailable") from exc
@@ -62,7 +65,7 @@ def measure(uid: UUID, start: int, end: int, dsn: str | None = None, **filters):
             spec["experiment"],
             initial,
             state,
-            db.events(str(uid), after=start, through=end),
+            db.events(str(uid), after=start, through=end, compact=True),
             elapsed,
             **filters,
         )
@@ -70,7 +73,10 @@ def measure(uid: UUID, start: int, end: int, dsn: str | None = None, **filters):
             from .civilizations import project
 
             data["civilizations"] = project(
-                initial, state, db.events(str(uid), after=start, through=end), elapsed
+                initial,
+                state,
+                db.events(str(uid), after=start, through=end, compact=True),
+                elapsed,
             )["rows"]
     for group in data["groups"]:
         score = spec.get("benchmarks", {}).get(group["model"], {})

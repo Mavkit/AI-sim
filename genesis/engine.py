@@ -7,7 +7,7 @@ from typing import Literal, Protocol, Self, get_args
 from pydantic import Field, ValidationError, model_validator
 
 from . import archipelago, commons, enterprise, governance, market, social
-from .gateway import GatewayError
+from .gateway import GatewayError, build_messages
 from .world import Experiment, Record, Resource, World, perceive
 
 
@@ -18,10 +18,13 @@ class Provider(Protocol):
 class Proposal(Record):
     action: Literal[
         "design",
+        "revise",
         "test",
         "assist",
         "produce",
         "teach",
+        "offer_method",
+        "buy_method",
         "idea",
         "abandon",
         "travel",
@@ -185,6 +188,12 @@ SCHEMA = Proposal.model_json_schema()
 
 def apply(world: World, actor: str, p: Proposal, *, audit: dict | None = None) -> str:
     agent = world.agents[actor]
+    if world.atlas.get("protocol") == 2 and (
+        actor in world.atlas["deaths"]
+        or actor in world.atlas["passages"]
+        or agent.age < 18
+    ):
+        return "inactive"
     site = world.sites[agent.location]
     item = p.resource
     if p.action in archipelago.ARGS:
@@ -308,7 +317,11 @@ def available(context: dict) -> dict:
                 else {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 40 if key == "title" else 200,
+                    "maxLength": 24
+                    if key == "target"
+                    else 40
+                    if key == "title"
+                    else 200,
                 }
             )
         required = list(props)
@@ -344,7 +357,9 @@ def token_reserve(config: Experiment) -> int:
 
 def exhausted(world: World, config: Experiment) -> bool:
     size = (
-        sum(
+        world.atlas["next_round_size"]
+        if "next_round_size" in world.atlas
+        else sum(
             a.age >= 18 and k not in world.atlas["deaths"]
             for k, a in world.agents.items()
         )
@@ -422,7 +437,7 @@ def take_turn(
     }
     if world.atlas:
         event["observation"] = context
-        event["prompt_version"] = "archipelago-v1"
+        event["prompt_version"] = config.study.split("/")[0]
         event["origin"] = world.atlas["origins"][actor]
         event["model"] = config.model_for(actor)
     routine = agent.routine
@@ -609,6 +624,11 @@ def take_turn(
             pair = sorted([actor, proposal.target])
             if pair in world.atlas["disputes"]:
                 world.atlas["disputes"].remove(pair)
+    if world.atlas.get("protocol") == 2 and event["source"] == "model":
+        # Persist the exact user payload, including the legal action fields.
+        event["observation"] = json.loads(
+            build_messages(context, available(context))[1]["content"]
+        )
     agent.remember(memory)
     return event
 
@@ -720,6 +740,7 @@ def advance(
             answer = results.get(actor)
             world.decisions += 1
             events.append(take_turn(world, config, actor, provider, context, answer))
+        archipelago.reserve_round(world, config)
         return world, events
     for actor in order:
         if (
@@ -733,6 +754,7 @@ def advance(
             break
         world.decisions += 1
         events.append(take_turn(world, config, actor, provider))
+    archipelago.reserve_round(world, config)
     return world, events
 
 

@@ -3,6 +3,7 @@ import { Download } from 'lucide-react'
 
 type Trial = { id: string; name: string; tick: number; study?: string }
 type Result = {
+  founders_only?: boolean
   turns_per_actor: number
   transitions: {
     from: string
@@ -118,7 +119,10 @@ function Pair({ id, end }: { id: string; end: number }) {
         <>
           <div className="row">
             <strong>
-              {result.turns_per_actor} turns per agent in each run
+              {result.turns_per_actor}{' '}
+              {result.founders_only
+                ? 'scheduled rounds · matched founders only'
+                : 'turns per agent in each run'}
             </strong>
             <a
               href={
