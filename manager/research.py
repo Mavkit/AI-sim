@@ -107,24 +107,54 @@ class Request(Record):
 
 
 class Note(Record):
-    category: Literal["interpretation", "hypothesis", "unsupported speculation"]
-    text: str = Field(min_length=1, max_length=400)
+    category: Literal["hypothesis"]
+    text: str = Field(min_length=2, max_length=400, pattern=r"^[^?]+\?$")
     citations: list[str] = Field(min_length=1, max_length=4)
 
 
 class Commentary(Record):
-    notes: list[Note] = Field(min_length=1, max_length=5)
+    notes: list[Note] = Field(min_length=1, max_length=3)
 
 
 OBSERVER_PROMPT = (
-    "You are an independent research observer of a simulated island. Each group row gives "
-    "per-person means for this period, except n (group size), rates and endpoint counts per person. "
-    "Use only the supplied metric values. Compare economic changes, social ties, collective institutions, "
-    "leadership changes and unusual patterns. Suggest a falsifiable follow-up hypothesis. "
-    "Give brief interpretations and hypotheses, each with citations to exact keys like G1.inventory. "
-    "Label unsupported speculation separately. Avoid causal, consciousness, nationality and model superiority claims. "
-    "No markdown. Return JSON."
+    "You design follow-up tests for a simulated island. Return one or two JSON notes, category hypothesis. "
+    "Each text MUST be a single open research question ending in a question mark. "
+    "Ask about a specific intervention or repeated trial. Do not state results, compare values, "
+    "rank groups, or assert a cause. Cite measured keys like G1.inventory. "
+    "Engine acceptance is the fraction of legal actions, unrelated to social approval. "
+    "Cooperation counts gifts, accepted swaps, deposits and contributions per decision. "
+    "Values are per-person means except group size and fractions. No markdown."
 )
+
+
+def observations(facts: dict, groups: dict) -> list[dict]:
+    """Keep every factual comparison independent of generated language."""
+    rows = []
+    for field, label, fraction in [
+        ("engine_acceptance_fraction", "Decisions accepted by the engine", True),
+        ("cooperation_fraction", "Decisions counted as cooperative", True),
+        ("inventory_change", "Mean change in personal items", False),
+        ("trades", "Mean completed trades", False),
+        ("friends", "Mean reciprocal friendships", False),
+        ("ratifications", "Mean institutions founded", False),
+        ("offices", "Mean offices held", False),
+    ]:
+        keys = [f"{key}.{field}" for key in groups if f"{key}.{field}" in facts]
+        if not keys:
+            continue
+        entries = []
+        for key in keys:
+            value = facts[key]
+            formatted = f"{value:.2%}" if fraction else f"{value:g}"
+            entries.append(f"{key.split('.')[0]} {formatted}")
+        rows.append(
+            {
+                "category": "observed",
+                "text": label + " · " + ", ".join(entries),
+                "citations": keys,
+            }
+        )
+    return rows
 
 
 @exclusive_inference()
@@ -175,7 +205,12 @@ def analyze(
         for field in metrics:
             value = group["metrics"][field]
             if value is not None:
-                facts[f"{key}.{field}"] = value
+                metric = (
+                    "engine_acceptance_fraction"
+                    if field == "acceptance_fraction"
+                    else field
+                )
+                facts[f"{key}.{metric}"] = value
     observer = Ollama(request.model, timeout=120, system_prompt=OBSERVER_PROMPT)
     observer.options["num_predict"] = 1024
     observer.keep_alive = 0
@@ -193,12 +228,12 @@ def analyze(
         "end": request.end,
         "model": request.model,
         "digest": digests[request.model],
-        "prompt_version": "observer-v1",
+        "prompt_version": "observer-v2",
         "usage": usage,
         "groups": aliases,
         "observed": facts,
         "inventory_friends_pearson": data["inventory_friends_pearson"],
-        **notes.model_dump(),
+        "notes": [*observations(facts, aliases), *notes.model_dump()["notes"]],
     }
 
 

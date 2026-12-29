@@ -36,8 +36,10 @@ The Outsider and The Rivals remain design records only. Future activation requir
 
 ## Rollout evidence
 
+See the [three-arm two-model pilot](local-pilot.md) and [replay and matched-agent checks](comparison.md) for additional validation on the main dashboard.
+
 - Stage 1 and part of stage 2 passed for Llama on the M5. See [measured results](scheduling.md). A second independent 20-call validation achieved 20 accepted actions, five immediate goals, 656.26 ms average latency and 48.63 ms to first content. A three-agent two-hour manager trial with that local model also acting separately as observer took 11.44 seconds including reporting. All six decisions settled, replay matched three checkpoints, comparison returned three participants and the scheduled observer report was retrievable. This used disposable PostgreSQL and temporary manager settings. Citation checks do not establish narrative accuracy.
-- Qwen, Ministral and GPT-OSS require approved installation. GPT-OSS also needs more free host memory at the measured preflight. Munin requires conversion validation. No alternate model was substituted.
+- Qwen passed the individual and mixed pilots alongside Llama. Ministral and GPT-OSS still require local validation. GPT-OSS also needs more free host memory at the measured preflight. Munin requires conversion validation. No alternate model was substituted.
 - Automated fixed-response simulations cover the five-agent day and the twenty-agent seven- and thirty-day schedules with daily checkpoint reloads. These test allocation and fairness only. Live stages 3–5 and the first genuine international comparative report remain blocked until all five models qualify. Run each model alone before the mixed day, then review stability and measured elapsed time before progressing.
 - Stage 6 supports 90 and 365 days. Obtain approval before starting an extended run. Budget storage for hourly checkpoints, retained responses and PostgreSQL overhead separately from downloaded weights.
 

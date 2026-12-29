@@ -130,13 +130,15 @@ def test_only_anonymous_metrics_reach_observer(monkeypatch, tmp_path):
     def decide(self, context, schema):
         assert "qwen" not in str(context)
         assert all(isinstance(v, int | float) for v in context["facts"].values())
+        assert context["facts"]["G1.engine_acceptance_fraction"] == 0.3333
+        assert "G1.acceptance_fraction" not in context["facts"]
         seen.append(context)
         return json.dumps(
             {
                 "notes": [
                     {
                         "category": "hypothesis",
-                        "text": "Compare over time.",
+                        "text": "Does repetition change inventory?",
                         "citations": [citation],
                     }
                 ]
@@ -150,6 +152,13 @@ def test_only_anonymous_metrics_reach_observer(monkeypatch, tmp_path):
         research.scheduled(str(uid), 48, "gpt-oss:20b", True)
     assert len(seen) == 2
     result = research.saved(uid, 24, 48)
+    assert result["prompt_version"] == "observer-v2"
+    assert result["notes"][0] == {
+        "category": "observed",
+        "text": "Decisions accepted by the engine · G1 33.33%, G2 66.67%",
+        "citations": ["G1.engine_acceptance_fraction", "G2.engine_acceptance_fraction"],
+    }
+    assert result["notes"][-1]["category"] == "hypothesis"
     assert result["observed"][citation] == 2 and result["digest"] == "digest"
     assert research.saved(uid, 0, 48)["end"] == 48
     with pytest.raises(RuntimeError, match="changed"):
@@ -196,3 +205,16 @@ def test_checkpoint_and_window(monkeypatch):
     assert data["people"][0]["decisions"] == 1
     assert client.get(prefix + "/comparison?start=2&end=1").status_code == 422
     assert client.get(prefix + "/comparison?start=1&end=3").status_code == 404
+
+
+@pytest.mark.parametrize(
+    "category,text",
+    [
+        ("interpretation", "Model A leads."),
+        ("hypothesis", "Group 1 has higher social acceptance."),
+        ("hypothesis", "First? Second?"),
+    ],
+)
+def test_observer_cannot_supply_observed_results(category, text):
+    with pytest.raises(ValueError):
+        research.Note(category=category, text=text, citations=["G1.inventory"])
