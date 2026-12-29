@@ -18,6 +18,7 @@ from time import monotonic
 import httpx
 from pydantic import ValidationError
 
+from genesis.coordination import exclusive_inference
 from genesis.engine import Proposal, apply, available
 from genesis.gateway import GatewayError, Ollama
 from genesis.social import Offer
@@ -160,6 +161,7 @@ def _scenario(challenge: Challenge) -> World:
     return world
 
 
+@exclusive_inference()
 def benchmark(name: str) -> dict:
     """Two identical rounds. Include failed calls in every success denominator."""
     model = Ollama(name, timeout=60, stream=True)

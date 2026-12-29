@@ -43,3 +43,9 @@ The repeated benchmark produced 20 valid, executable actions in 20 calls, 6 goal
 A separate in-memory study with seed 41, three adults, storehouses and institutions enabled, two hourly decision rounds and serial inference took 5.242 seconds. All six actions settled, four gathers and two moves. Pressure remained normal and swap readings were stable at 2,491,479,490 bytes. Neither validation changed saved preferences, experiments or manager scores. Run the manager benchmark to qualify the current model version.
 
 The remaining four models were absent. Real mixed-model throughput, memory behavior when switching, and longer studies remain unverified. Synthetic scheduler tests cover grouping, recovery, digest changes, concurrency and memory stops.
+
+## Coordination across native worktrees
+
+An overlapping local validation interrupted the [two-model integration pilot](local-pilot.md). Updated native GENESIS processes sharing a user and temporary directory now take an advisory file lock for a study inference batch, explicit scheduler release, benchmark, observer job or ordinary native agent request. A competing caller receives a busy error and can resume after the holder exits. The OS releases the lock on process termination. The empty file is reused. Parallel requests inside a single study batch remain supported.
+
+This does not coordinate old versions, independent Ollama clients, containers with separate temporary directories or other OS users. Keep one active simulation writer per run. A model could be released between batches. Check memory and benchmark results again after interference.

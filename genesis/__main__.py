@@ -10,6 +10,7 @@ from time import time
 import psycopg
 from pydantic import ValidationError
 
+from .coordination import exclusive_inference
 from .engine import advance, exhausted, provider_failed
 from .gateway import OPTIONS, PROMPT_VERSION, GatewayError, Ollama
 from .scheduler import Scheduler
@@ -84,7 +85,11 @@ class LocalModels:
             if isinstance(result, GatewayError):
                 raise result
             return result
-        return self._request(context, schema)
+        name = self.config.assignments.get(context["id"], self.config.model)
+        if name.startswith("provider:"):
+            return self._request(context, schema)
+        with exclusive_inference():
+            return self._request(context, schema)
 
     def _request(self, context: dict, schema: dict) -> tuple[str, dict]:
         name = self.config.assignments.get(context["id"], self.config.model)
