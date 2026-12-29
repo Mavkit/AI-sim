@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from time import time
+from time import sleep, time
 
 import httpx
 
@@ -81,6 +81,10 @@ def _validate(host, loaded, digests):
     return inventory
 
 
+class CapacityError(RuntimeError):
+    """The configured context cannot fit in the currently available memory."""
+
+
 def _capacity(
     name, host, loaded, inventory, memory_limit_gib, context_limit, concurrency, peak
 ):
@@ -98,7 +102,7 @@ def _capacity(
         estimate = required + extra
         if estimate <= cap and estimate - resident <= free:
             return width
-    raise RuntimeError(f"Insufficient memory for {name} at this context limit.")
+    raise CapacityError(f"Insufficient memory for {name} at this context limit.")
 
 
 def check_observer(name: str, digest: str, memory_limit_gib: int | None):
@@ -164,6 +168,28 @@ class Scheduler:
             self.peaks.get(name, 0),
         )
 
+    def _admit(self, name, loaded, released):
+        try:
+            return self._capacity(name, _inventory(), loaded), loaded
+        except CapacityError:
+            # Ollama can report only a fraction of a mapped model's memory.
+            # Check again from cold without relaxing any admission limits.
+            if name in loaded:
+                _unload(name)
+            elif not released:
+                raise
+            for _ in range(5):
+                sleep(0.5)
+                if self.config.deadline and time() >= self.config.deadline:
+                    raise RuntimeError("Study deadline reached.") from None
+                loaded = _resident()
+                if name not in loaded:
+                    try:
+                        return self._capacity(name, _inventory(), loaded), loaded
+                    except CapacityError:
+                        continue
+            raise
+
     @exclusive_inference()
     def release(self):
         if self.previous and self.previous in _resident():
@@ -201,7 +227,10 @@ class Scheduler:
                 return exc
 
         for name in sorted(groups, key=lambda n: n not in loaded):
-            if self.previous and self.previous != name and self.previous in loaded:
+            released = bool(
+                self.previous and self.previous != name and self.previous in loaded
+            )
+            if released:
                 _unload(self.previous)
                 loaded = _resident()
             self.previous = name
@@ -209,7 +238,8 @@ class Scheduler:
             while indices:
                 if config.deadline and time() >= config.deadline:
                     raise RuntimeError("Study deadline reached.")
-                width = self._capacity(name, _inventory(), loaded)
+                width, loaded = self._admit(name, loaded, released)
+                released = False
                 # Warm up serially, then size parallel waves from the measured footprint.
                 if name not in loaded:
                     width = 1
