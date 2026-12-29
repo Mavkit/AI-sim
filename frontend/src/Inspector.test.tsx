@@ -311,3 +311,129 @@ it('distinguishes proposed, active and expired storehouses by site', async () =>
   await screen.findByText('Expired at hour 51')
   expect(screen.queryByText(/pledges 2 wood/)).toBeNull()
 })
+
+it('shows local votes and escrow, agent commitments and automatic deadlines', async () => {
+  const read = await open()
+  const council = {
+    title: 'Workers council',
+    location: 'forest',
+    kind: 'council',
+    rule: 'majority',
+    proposed_at: 0,
+    ratified_at: 2,
+    members: ['a001', 'a002', 'a003'],
+    leader: 'a003',
+    levy: 'water',
+    grant: { target: 'a002', resource: 'wood' },
+    treasury: { food: 2, water: 0, wood: 1 },
+    motion: {
+      rule: 'elect',
+      target: 'a001',
+      resource: null,
+      proposed_at: 5,
+      electorate: ['a001', 'a002', 'a003'],
+      support: ['a002'],
+      oppose: ['a003'],
+    },
+  }
+  const charter = {
+    ...council,
+    title: 'Shore club',
+    location: 'beach',
+    kind: 'club',
+    members: [],
+    ratified_at: null,
+    leader: null,
+    grant: null,
+    motion: null,
+  }
+  const loan = {
+    kind: 'loan',
+    resource: 'wood',
+    requested: 'food',
+    location: 'forest',
+    posted_at: 0,
+    expires: 50,
+    borrower: 'a001',
+  }
+  const changes = [
+    {
+      tick: 6,
+      actor: 'a003',
+      outcome: 'expired',
+      location: 'beach',
+      source: 'governance',
+      proposal: { action: 'charter_expired' },
+      organization_before: charter,
+    },
+    {
+      tick: 7,
+      actor: 'a001',
+      outcome: 'denied',
+      location: 'beach',
+      proposal: { action: 'disburse' },
+      organization_before: council,
+    },
+    {
+      tick: 8,
+      actor: 'a002',
+      outcome: 'applied',
+      location: 'beach',
+      source: 'market',
+      proposal: { action: 'default', target: 'a001' },
+      contract_before: loan,
+    },
+    {
+      tick: 9,
+      actor: 'a003',
+      outcome: 'accepted',
+      location: 'forest',
+      proposal: { action: 'contribute', resource: 'water' },
+      organization_after: council,
+    },
+  ]
+  read.mockImplementation(async (url) =>
+    url === '/api/runs'
+      ? Response.json(runs)
+      : Response.json({
+          state: {
+            ...state,
+            organizations: { a001: council, a002: charter },
+            contracts: {
+              a002: loan,
+              a003: { ...loan, borrower: null, kind: 'job' },
+              a001: {
+                ...loan,
+                borrower: null,
+                kind: 'sale',
+                location: 'beach',
+              },
+            },
+          },
+          events: changes,
+        }),
+  )
+  fireEvent.click(screen.getByText('Refresh runs'))
+  fireEvent.click(await screen.findByText('Institutions'))
+  const panel = within(
+    screen.getByRole('region', { name: 'Institutions for Ari' }),
+  )
+  const card = within(panel.getByRole('region', { name: 'Workers council' }))
+  expect(card.getByText('Ari, Bea, Cai')).toBeDefined()
+  expect(card.getByText('food 2 · water 0 · wood 1')).toBeDefined()
+  expect(card.getByText('1 wood to Bea')).toBeDefined()
+  expect(card.getByText('Support · Bea')).toBeDefined()
+  expect(card.getByText('Oppose · Cai')).toBeDefined()
+  expect(card.getByText('Uncast · Ari')).toBeDefined()
+  expect(panel.getByText('Open until hour 48')).toBeDefined()
+  expect(panel.getByText('Ari borrowed 1 wood')).toBeDefined()
+  expect(panel.getByText('In escrow · 1 food')).toBeDefined()
+  expect(panel.getByText('Offers 1 wood for 1 food')).toBeDefined()
+  expect(panel.queryByText('Cai · job')).toBeNull()
+  expect(panel.getByText(/Shore club · charter expired/)).toBeDefined()
+  expect(panel.getByText(/loan · default/)).toBeDefined()
+  expect(
+    panel.getByText(/Workers council · contribute · 1 water/),
+  ).toBeDefined()
+  expect(panel.queryByText(/disburse/)).toBeNull()
+})

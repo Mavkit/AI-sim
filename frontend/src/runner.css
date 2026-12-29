@@ -117,6 +117,7 @@
   margin-bottom: 16px;
 }
 .runner .optional-institution input {
+  flex-shrink: 0;
   width: 18px;
   margin: 0;
   accent-color: var(--mint);

@@ -1,0 +1,25 @@
+{
+  "name": "Island · The trading post",
+  "hypothesis": "Do voluntary charters or escrow contracts form when a small community shares a resource site?",
+  "seed": 71,
+  "population": 6,
+  "model": "llama3.2:1b",
+  "duration_hours": 48,
+  "decision_interval": 2,
+  "max_decisions": 60,
+  "max_tokens": 65000,
+  "timeout_seconds": 60,
+  "institutions": true,
+  "storehouses": true,
+  "sites": {
+    "harbor": {"routes":[],"stock":{"food":12,"water":24,"wood":30}}
+  },
+  "profiles": {
+    "a001":{"goal":"Organize voluntary collective management of local food supplies"},
+    "a002":{"goal":"Find reliable partners for sharing access to fresh water"},
+    "a003":{"goal":"Earn a living by harvesting goods for neighbors"},
+    "a004":{"goal":"Trade food for wood to support construction"},
+    "a005":{"goal":"Keep supplies in reserve and lend only against collateral"},
+    "a006":{"goal":"Protect your independence and find a steady source of food"}
+  }
+}

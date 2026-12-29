@@ -149,3 +149,20 @@ it('enables voluntary institutions only on request', async () => {
   await screen.findByText('Paused')
   expect(JSON.parse(post.mock.calls[0][1].body).storehouses).toBe(true)
 })
+
+it('enables organizations and contracts independently of storehouses', async () => {
+  const post = stub([])
+  render(<Runner busy={false} ready />)
+  await screen.findByText(/New trials start paused/)
+  fireEvent.click(button('New trial'))
+  const flag = screen.getByLabelText(
+    'Allow organizations and contracts',
+  ) as HTMLInputElement
+  expect(flag.checked).toBe(false)
+  fireEvent.click(flag)
+  fireEvent.click(button('Create trial'))
+  await screen.findByText('Paused')
+  const config = JSON.parse(post.mock.calls[0][1].body)
+  expect(config.institutions).toBe(true)
+  expect(config.storehouses).toBeUndefined()
+})

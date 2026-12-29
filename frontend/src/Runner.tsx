@@ -148,6 +148,7 @@ export default function Runner({
       name,
       ...values,
       ...(form.has('storehouses') ? { storehouses: true } : {}),
+      ...(form.has('institutions') ? { institutions: true } : {}),
     })
   }
 
@@ -263,6 +264,10 @@ export default function Runner({
           <label className="optional-institution">
             <input type="checkbox" name="storehouses" /> Allow voluntary shared
             storehouses
+          </label>
+          <label className="optional-institution">
+            <input type="checkbox" name="institutions" /> Allow organizations
+            and contracts
           </label>
           <div className="runner-fields">
             <label>

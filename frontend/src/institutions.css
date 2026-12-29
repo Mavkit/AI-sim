@@ -1,0 +1,33 @@
+.civic h2 {
+  margin-top: 18px;
+}
+.civic .card {
+  padding: 16px;
+  margin-top: 12px;
+}
+.civic .row span {
+  font-size: 13px;
+}
+.civic dl {
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+}
+.civic-vote {
+  font-size: 14px;
+  border-left: 2px solid var(--mint);
+  padding-left: 12px;
+  margin-top: 16px;
+}
+.civic-vote small {
+  margin-bottom: 8px;
+}
+@media (max-width: 640px) {
+  .civic .card {
+    padding: 12px;
+  }
+  .civic .row {
+    gap: 4px;
+  }
+  .civic dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
