@@ -41,3 +41,31 @@ def test_checklist_uses_study_policy_and_cold_memory():
     assert "differs" in checks()[name]["problem"]
     host["running"] = False
     assert all("Ollama" in r["problem"] for r in checks().values())
+
+
+def test_variant_checklists_are_independent():
+    host = {"running": True, "models": []}
+    data = {"benchmarks": {}}
+    for template, name in (("002B", studies.GRANITE), ("002C", studies.GEMMA)):
+        digest = studies.REGISTRY[name]["version"]
+        row = {"name": name, "digest": "changed"}
+        host["models"].append(row)
+
+        def summary(template=template):
+            return {
+                r["name"]: r["problem"]
+                for r in studies.checklist(host, data, template=template)
+            }
+
+        assert set(summary()) == {*studies.SHARED_MODELS, name}
+        assert "differs" in summary()[name]
+        row["digest"] = digest
+        assert "benchmark" in summary()[name]
+        data["benchmarks"][name] = {
+            "digest": digest,
+            "accepted": 1,
+            "trials": 2,
+            "latency_ms": 100,
+        }
+        assert summary()[name] is None
+        assert name not in {r["name"] for r in studies.checklist(host, data)}

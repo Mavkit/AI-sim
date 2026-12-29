@@ -11,12 +11,20 @@ from pydantic import Field, model_validator
 from genesis.world import Experiment, Geography, Record, Short
 
 from . import native
-from .registry import MUNIN, REGISTRY
+from .registry import GEMMA, GRANITE, MUNIN, REGISTRY
 
-INTERNATIONAL = {key: 4 for key in REGISTRY}
+# Adding a registry entry must never alter an existing experiment.
+SHARED_MODELS = ("llama3.2:1b", "qwen3:8b", "ministral-3:8b", MUNIN)
+INTERNATIONAL = dict.fromkeys((*SHARED_MODELS, "gpt-oss:20b"), 4)
+GRANITE_STUDY = dict.fromkeys((*SHARED_MODELS, GRANITE), 4)
+GEMMA_STUDY = dict.fromkeys((*SHARED_MODELS, GEMMA), 4)
 TEMPLATES = {
     "001": ("Baseline", {"gpt-oss:20b": 20}),
     "002": ("The Intelligence Gap · International Edition", INTERNATIONAL),
+    "002B": ("International Edition · Granite", GRANITE_STUDY),
+    "002B-smoke": ("Granite · Mixed-model smoke test", dict.fromkeys(GRANITE_STUDY, 1)),
+    "002C": ("International Edition · Gemma 3", GEMMA_STUDY),
+    "002C-smoke": ("Gemma 3 · Mixed-model smoke test", dict.fromkeys(GEMMA_STUDY, 1)),
     "003": ("European Comparison", {"ministral-3:8b": 10, MUNIN: 10}),
     "004": ("Parallel Civilizations", INTERNATIONAL),
     "006": ("The Five Civilizations", dict.fromkeys(INTERNATIONAL, 20)),
@@ -33,7 +41,19 @@ Seed = Annotated[int, Field(ge=-(2**53 - 1), le=2**53 - 1)]
 
 
 class Study(Record):
-    template: Literal["001", "002", "003", "004", "005", "006", "smoke"]
+    template: Literal[
+        "001",
+        "002",
+        "002B",
+        "002B-smoke",
+        "002C",
+        "002C-smoke",
+        "003",
+        "004",
+        "005",
+        "006",
+        "smoke",
+    ]
     islands: list[Model] | None = Field(default=None, min_length=2, max_length=8)
     inhabitants: int = Field(default=20, ge=1, le=50)
     geography: Geography | None = None
@@ -209,11 +229,13 @@ def compile_study(request: Study, base: Experiment):
     return output
 
 
-def checklist(host: dict, data: dict) -> list[dict]:
+def checklist(
+    host: dict, data: dict, *, template: Literal["002", "002B", "002C"] = "002"
+) -> list[dict]:
     """Read the existing status snapshot only. Never load or switch models."""
     installed = {row["name"]: row for row in host["models"]}
     checks = []
-    for name in INTERNATIONAL:
+    for name in TEMPLATES[template][1]:
         problem = None
         if not host.get("running"):
             problem = "Start local Ollama to check this model"

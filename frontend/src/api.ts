@@ -56,6 +56,8 @@ export type Status = {
     required: number | null
     fits: boolean | null
   }[]
+  gemma_checks?: Status['study_checks']
+  granite_checks?: Status['study_checks']
   verified_munin_digest?: string
   job: {
     status: string

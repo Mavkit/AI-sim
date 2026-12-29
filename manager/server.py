@@ -96,6 +96,8 @@ def status():
         "recommendations": choices,
         "registry": REGISTRY,
         "study_checks": studies.checklist(host, data),
+        "gemma_checks": studies.checklist(host, data, template="002C"),
+        "granite_checks": studies.checklist(host, data, template="002B"),
         "assignment_slots": ASSIGNMENT_SLOTS,
         "job": job,
         "readonly": trials.READONLY,
