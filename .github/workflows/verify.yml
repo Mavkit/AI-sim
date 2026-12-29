@@ -36,5 +36,11 @@ jobs:
           node-version: '22'
       - run: npm ci
       - run: npm run build && npm test
-      - run: npx playwright install --with-deps chromium
-      - run: npm run e2e
+      - name: Run Playwright with system Chrome or install Chromium
+        run: |
+          if command -v google-chrome >/dev/null; then
+            CHROME_CHANNEL=chrome npm run e2e
+          else
+            npx playwright install --with-deps chromium
+            npm run e2e
+          fi

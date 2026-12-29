@@ -116,3 +116,40 @@ def test_research(client, monkeypatch):
         assert verify(db, child, trials.VERSION)["verified_checkpoints"] == 4
     monkeypatch.setattr(trials, "READONLY", True)
     assert client.post(root + "/fork", json={"tick": 2}).status_code == 403
+
+
+@pytest.mark.skipif(not os.getenv("TEST_DATABASE_URL"), reason="PostgreSQL required")
+def test_intervention_replay(client, monkeypatch):
+    from genesis.replay import verify
+
+    monkeypatch.setattr(trials, "DSN", os.environ["TEST_DATABASE_URL"])
+    monkeypatch.setattr(
+        trials.LocalModels,
+        "decide",
+        lambda *args: ('{"action":"rest","summary":"Waiting"}', {}),
+    )
+    uid = client.post("/api/trials", json=payload).json()["id"]
+    body = {
+        "tick": 0,
+        "change": {"location": "spring", "resource": "water", "quantity": 0},
+    }
+    child = client.post(f"/api/runs/{uid}/fork", json=body).json()["id"]
+    assert client.post(f"/api/trials/{child}/step").is_success
+    assert (
+        client.get(f"/api/runs/{uid}").json()["state"]["sites"]["spring"]["stock"][
+            "water"
+        ]
+        == 200
+    )
+    metrics = client.get(f"/api/runs/{child}/metrics").json()
+    assert metrics["decisions"] == 3 and metrics["interventions"] == 1
+    with trials.Store(trials.DSN, readonly=True) as db:
+        assert verify(db, child, trials.VERSION)["verified_checkpoints"] == 2
+        event = next(db.events(child))
+        assert (
+            event["source"] == "researcher"
+            and event["before"] == 200
+            and event["after"] == 0
+        )
+    body["change"]["location"] = "unknown"
+    assert client.post(f"/api/runs/{uid}/fork", json=body).status_code == 422

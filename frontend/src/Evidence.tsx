@@ -4,10 +4,11 @@ import './evidence.css'
 
 type Run = { id: string; name: string; tick: number }
 type Metrics = Record<string, number>
-type Props = { id: string; tick: number }
+type Props = { id: string; tick: number; sites?: string[] }
 const path = (id: string) => '/api/runs/' + encodeURIComponent(id)
 const labels: Record<string, string> = {
   tick: 'Hour',
+  interventions: 'Researcher interventions',
   population: 'Population',
   decisions: 'Decisions',
   accepted: 'Accepted',
@@ -72,13 +73,16 @@ function Fork({
   id,
   tick,
   enabled,
+  sites,
   refresh,
 }: {
   id: string
   tick: number
+  sites: string[]
   enabled: boolean
   refresh: () => void
 }) {
+  const [alter, setAlter] = useState(false)
   const [hour, change] = useState(String(tick))
   const [pending, setPending] = useState(false)
   const [branch, setBranch] = useState('')
@@ -88,9 +92,19 @@ function Fork({
     Number.isInteger(Number(hour)) &&
     Number(hour) >= 0 &&
     Number(hour) <= tick
-  async function fork(event: FormEvent) {
+  async function fork(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!enabled || pending || !valid) return
+    const values = new FormData(event.currentTarget)
+    const variant = alter
+      ? {
+          change: {
+            location: values.get('location'),
+            resource: values.get('resource'),
+            quantity: Number(values.get('quantity')),
+          },
+        }
+      : {}
     setPending(true)
     setBranch('')
     setError('')
@@ -98,7 +112,7 @@ function Fork({
       const result = await fetch(path(id) + '/fork', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Genesis': '1' },
-        body: JSON.stringify({ tick: Number(hour) }),
+        body: JSON.stringify({ tick: Number(hour), ...variant }),
         signal: AbortSignal.timeout(60000),
       })
       const data = await result.json()
@@ -136,6 +150,53 @@ function Fork({
             disabled={!enabled || pending}
           />
         </label>
+        {!!sites.length && enabled && (
+          <>
+            <label>
+              <input
+                type="checkbox"
+                checked={alter}
+                onChange={(e) => setAlter(e.target.checked)}
+              />{' '}
+              Change resources in branch
+            </label>
+            {alter && (
+              <>
+                <small>
+                  Replace local stock at the beginning of hour{' '}
+                  {Number(hour) + 1}. Zero creates a shortage.
+                </small>
+                <label>
+                  Site
+                  <select name="location">
+                    {sites.map((s) => (
+                      <option key={s}>{s}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Resource
+                  <select name="resource">
+                    {['food', 'water', 'wood'].map((s) => (
+                      <option key={s}>{s}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  New quantity
+                  <input
+                    name="quantity"
+                    type="number"
+                    required
+                    min="0"
+                    max="1000000000"
+                    defaultValue="0"
+                  />
+                </label>
+              </>
+            )}
+          </>
+        )}
         <button type="submit" disabled={!enabled || pending || !valid}>
           <GitFork />
           {pending ? 'Forking…' : 'Fork run'}
@@ -157,7 +218,7 @@ function format(value: number | undefined) {
     : '—'
 }
 
-function Tools({ id, tick }: Props) {
+function Tools({ id, tick, sites = [] }: Props) {
   const [revision, update] = useState(0)
   const [other, choose] = useState('')
   const refresh = () => update((r) => r + 1)
@@ -193,7 +254,13 @@ function Tools({ id, tick }: Props) {
               ? 'Observation only. Branching is disabled.'
               : 'Create a separate run without changing this one.'}
         </small>
-        <Fork id={id} tick={tick} enabled={!locked} refresh={refresh} />
+        <Fork
+          sites={sites}
+          id={id}
+          tick={tick}
+          enabled={!locked}
+          refresh={refresh}
+        />
       </div>
       <div>
         <div className="row">
@@ -275,7 +342,7 @@ function Tools({ id, tick }: Props) {
   )
 }
 
-export default function Evidence({ id, tick }: Props) {
+export default function Evidence({ id, tick, sites }: Props) {
   const [open, setOpen] = useState(false)
   return (
     <section className="evidence" aria-label="Research tools">
@@ -283,7 +350,7 @@ export default function Evidence({ id, tick }: Props) {
         <ChartNoAxesCombined />
         {open ? 'Close research tools' : 'Research tools'}
       </button>
-      {open && <Tools key={id} id={id} tick={tick} />}
+      {open && <Tools sites={sites} key={id} id={id} tick={tick} />}
     </section>
   )
 }

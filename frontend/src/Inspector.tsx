@@ -777,7 +777,11 @@ function Detail({ id, revision }: { id: string; revision: number }) {
   if (!result?.data) return <small>Reading checkpoint…</small>
   return (
     <>
-      <Evidence id={id} tick={result.data.state.tick} />
+      <Evidence
+        sites={Object.keys(result.data.state.sites ?? {})}
+        id={id}
+        tick={result.data.state.tick}
+      />
       <Trial snapshot={result.data} />
     </>
   )

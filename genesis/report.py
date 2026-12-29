@@ -51,6 +51,7 @@ def metrics(state: dict, events: list[dict]) -> dict[str, int | float]:
             counts["institutions_built"] += int(_built(event))
 
     return {
+        "interventions": sum(e.get("source") == "researcher" for e in events),
         "tick": state["tick"],
         "population": len(agents),
         "inventory_units": sum(units),
@@ -159,6 +160,11 @@ def markdown(run_id: str, config: dict, state: dict, events: list[dict]) -> str:
         f"Of {m['model_calls']} model calls, {m['incomplete_usage']} lack complete token counts. Reported input and output total {m['input_tokens']} and {m['output_tokens']} tokens respectively.",
         "",
     ]
+    for event in events:
+        if event.get("source") == "researcher" and "before" in event:
+            lines.append(
+                f"Researcher intervention {_cite(event)} · {_code(event['location'])} {_code(event['proposal']['resource'])} from {event['before']} to {event['after']}."
+            )
     examples = {}
     for event in events:
         if event.get("source", "model") not in ("model", "routine"):

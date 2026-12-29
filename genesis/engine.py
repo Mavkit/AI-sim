@@ -322,6 +322,29 @@ def advance(
         raise ValueError("Run limit reached")
     world = current.model_copy(deep=True)
     world.tick += 1
+    events = []
+    for change in config.interventions:
+        if change.tick == world.tick:
+            stock = world.sites[change.location].stock
+            prior = stock.get(change.resource, 0)
+            stock[change.resource] = change.quantity
+            events.append(
+                {
+                    "actor": "researcher",
+                    "source": "researcher",
+                    "trigger": "scheduled",
+                    "tick": world.tick,
+                    "location": change.location,
+                    "outcome": "applied",
+                    "before": prior,
+                    "after": change.quantity,
+                    "proposal": {
+                        "action": "set_stock",
+                        "resource": change.resource,
+                        "summary": f"Set local stock from {prior} to {change.quantity}",
+                    },
+                }
+            )
     scheduled = (world.tick - 1) % config.decision_interval == 0
     order = []
     for key, agent in sorted(world.agents.items()):
@@ -330,7 +353,6 @@ def advance(
         if scheduled or (config.react_to_messages and agent.notified):
             order.append(key)
     Random(f"{config.seed}:{world.tick}").shuffle(order)
-    events = []
     for actor in order:
         if world.decisions >= config.max_decisions or (
             config.max_tokens is not None
@@ -340,3 +362,8 @@ def advance(
         world.decisions += 1
         events.append(take_turn(world, config, actor, provider))
     return world, events
+
+
+def provider_failed(events: list[dict]) -> bool:
+    calls = [e for e in events if e.get("source") == "model"]
+    return bool(calls) and all(e["outcome"] == "provider_error" for e in calls)
