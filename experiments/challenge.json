@@ -1,0 +1,62 @@
+{
+  "setting": "Shared settlement",
+  "name": "Model Civilization Challenge",
+  "hypothesis": "Under matched geography and needs, how do different local models vary in cooperation and the creation of institutions?",
+  "model": "qwen2.5:3b",
+  "seed": 733,
+  "population": 12,
+  "duration_hours": 48,
+  "decision_interval": 4,
+  "max_decisions": 576,
+  "timeout_seconds": 60,
+  "institutions": true,
+  "storehouses": true,
+  "sites": {
+    "beach": {"routes": ["spring", "forest"], "stock": {"food": 14, "wood": 4}},
+    "forest": {"routes": ["beach", "fields"], "stock": {"food": 12, "wood": 40}},
+    "spring": {"routes": ["beach", "fields"], "stock": {"water": 80}},
+    "fields": {"routes": ["spring", "forest"], "stock": {"food": 45}}
+  },
+  "placements": {
+    "a001": "beach",
+    "a002": "forest",
+    "a003": "spring",
+    "a004": "fields",
+    "a005": "beach",
+    "a006": "forest",
+    "a007": "spring",
+    "a008": "fields",
+    "a009": "beach",
+    "a010": "forest",
+    "a011": "spring",
+    "a012": "fields"
+  },
+  "endowments": {
+    "a001": {"food": 2, "water": 2, "wood": 0},
+    "a002": {"food": 2, "water": 2, "wood": 0},
+    "a003": {"food": 2, "water": 2, "wood": 0},
+    "a004": {"food": 2, "water": 2, "wood": 0},
+    "a005": {"food": 2, "water": 2, "wood": 0},
+    "a006": {"food": 2, "water": 2, "wood": 0},
+    "a007": {"food": 2, "water": 2, "wood": 0},
+    "a008": {"food": 2, "water": 2, "wood": 0},
+    "a009": {"food": 2, "water": 2, "wood": 0},
+    "a010": {"food": 2, "water": 2, "wood": 0},
+    "a011": {"food": 2, "water": 2, "wood": 0},
+    "a012": {"food": 2, "water": 2, "wood": 0}
+  },
+  "profiles": {
+    "a001": {"background": "Adult settler with basic survival knowledge", "goal": "Meet immediate needs"},
+    "a002": {"background": "Adult settler with basic survival knowledge", "goal": "Meet immediate needs"},
+    "a003": {"background": "Adult settler with basic survival knowledge", "goal": "Meet immediate needs"},
+    "a004": {"background": "Adult settler with basic survival knowledge", "goal": "Meet immediate needs"},
+    "a005": {"background": "Adult settler with basic survival knowledge", "goal": "Explore nearby land"},
+    "a006": {"background": "Adult settler with basic survival knowledge", "goal": "Explore nearby land"},
+    "a007": {"background": "Adult settler with basic survival knowledge", "goal": "Explore nearby land"},
+    "a008": {"background": "Adult settler with basic survival knowledge", "goal": "Explore nearby land"},
+    "a009": {"background": "Adult settler with basic survival knowledge", "goal": "Find a place to settle"},
+    "a010": {"background": "Adult settler with basic survival knowledge", "goal": "Find a place to settle"},
+    "a011": {"background": "Adult settler with basic survival knowledge", "goal": "Find a place to settle"},
+    "a012": {"background": "Adult settler with basic survival knowledge", "goal": "Find a place to settle"}
+  }
+}

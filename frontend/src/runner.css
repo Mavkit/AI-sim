@@ -183,3 +183,15 @@
   border-radius: 10px;
   font-variant-numeric: tabular-nums;
 }
+.runner .scenario-picker {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 18px;
+}
+.runner .scenario-fixed {
+  margin-bottom: 16px;
+}
+.runner-fields input:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+}

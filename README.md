@@ -102,3 +102,7 @@ In **New trial**, choose **Allow organizations and contracts**. Inspect the **In
 The [trading post configuration](experiments/commons-study.json) puts six adults with distinct starting goals at the same site. It is a targeted experimental condition. It does not prescribe actions. Use a copy with institutions disabled for a control.
 
 Elected enterprise leaders can [hire workers and sell from the treasury](docs/enterprise.md). Only unreserved assets can be committed. Jobs and sales are single-unit transactions, and any unused escrow returns to the organization after 24 virtual hours.
+
+[Daily and weekly reports](docs/periods.md) compare complete intervals using committed events and no additional inference.
+
+[Scenario guide](docs/templates.md) covers five additional worlds, controlled comparisons and the optional action menu.

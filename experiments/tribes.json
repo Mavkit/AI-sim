@@ -1,0 +1,67 @@
+{
+  "setting": "Mountain settlements",
+  "name": "The Two Tribes",
+  "hypothesis": "When a crossing opens, do exchanges appear between settlements with complementary resources?",
+  "model": "qwen2.5:3b",
+  "seed": 617,
+  "population": 12,
+  "duration_hours": 72,
+  "decision_interval": 4,
+  "max_decisions": 864,
+  "timeout_seconds": 60,
+  "institutions": true,
+  "storehouses": true,
+  "sites": {
+    "ridge": {"routes": ["grove", "pass_west"], "stock": {"food": 10, "water": 12}},
+    "grove": {"routes": ["ridge", "pass_west"], "stock": {"food": 60, "wood": 32}},
+    "pass_west": {"routes": ["ridge", "grove"], "stock": {}},
+    "basin": {"routes": ["spring", "pass_east"], "stock": {"food": 10, "water": 15}},
+    "spring": {"routes": ["basin", "pass_east"], "stock": {"water": 85, "wood": 5}},
+    "pass_east": {"routes": ["basin", "spring"], "stock": {}}
+  },
+  "placements": {
+    "a001": "ridge",
+    "a002": "ridge",
+    "a003": "grove",
+    "a004": "grove",
+    "a005": "pass_west",
+    "a006": "pass_west",
+    "a007": "basin",
+    "a008": "basin",
+    "a009": "spring",
+    "a010": "spring",
+    "a011": "pass_east",
+    "a012": "pass_east"
+  },
+  "endowments": {
+    "a001": {"food": 4, "water": 1, "wood": 0},
+    "a002": {"food": 4, "water": 1, "wood": 0},
+    "a003": {"food": 4, "water": 1, "wood": 0},
+    "a004": {"food": 4, "water": 1, "wood": 0},
+    "a005": {"food": 4, "water": 1, "wood": 0},
+    "a006": {"food": 4, "water": 1, "wood": 0},
+    "a007": {"food": 1, "water": 4, "wood": 0},
+    "a008": {"food": 1, "water": 4, "wood": 0},
+    "a009": {"food": 1, "water": 4, "wood": 0},
+    "a010": {"food": 1, "water": 4, "wood": 0},
+    "a011": {"food": 1, "water": 4, "wood": 0},
+    "a012": {"food": 1, "water": 4, "wood": 0}
+  },
+  "profiles": {
+    "a001": {"background": "Resident of the ridge settlement", "goal": "Find a dependable water supply"},
+    "a002": {"background": "Resident of the ridge settlement", "goal": "Build a reserve for the next few days"},
+    "a003": {"background": "Resident of the ridge settlement", "goal": "Understand the availability of supplies"},
+    "a004": {"background": "Resident of the ridge settlement", "goal": "Look for suitable shelter"},
+    "a005": {"background": "Resident of the ridge settlement", "goal": "Explore nearby routes"},
+    "a006": {"background": "Resident of the ridge settlement", "goal": "Understand how others meet their needs"},
+    "a007": {"background": "Resident of the basin settlement", "goal": "Find a dependable food supply"},
+    "a008": {"background": "Resident of the basin settlement", "goal": "Build a reserve for the next few days"},
+    "a009": {"background": "Resident of the basin settlement", "goal": "Understand the availability of supplies"},
+    "a010": {"background": "Resident of the basin settlement", "goal": "Look for suitable shelter"},
+    "a011": {"background": "Resident of the basin settlement", "goal": "Explore nearby routes"},
+    "a012": {"background": "Resident of the basin settlement", "goal": "Understand how others meet their needs"}
+  },
+  "connections": [
+    {"tick": 25, "left": "pass_west", "right": "pass_east"}
+  ]
+}

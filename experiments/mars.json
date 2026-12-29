@@ -1,0 +1,55 @@
+{
+  "setting": "Mars colony. Wood represents structural salvage",
+  "name": "Mars Colony",
+  "hypothesis": "When the ice plant loses water stock, how do colonists change resource use and coordination?",
+  "model": "qwen2.5:3b",
+  "seed": 419,
+  "population": 8,
+  "duration_hours": 72,
+  "decision_interval": 4,
+  "max_decisions": 576,
+  "timeout_seconds": 60,
+  "institutions": true,
+  "storehouses": true,
+  "sites": {
+    "habitat": {"routes": ["hydroponics", "ice_plant", "airlock"], "stock": {"food": 5, "water": 8}},
+    "hydroponics": {"routes": ["habitat", "airlock"], "stock": {"food": 49, "water": 3}},
+    "ice_plant": {"routes": ["habitat", "airlock"], "stock": {"water": 70}},
+    "airlock": {"routes": ["habitat", "hydroponics", "ice_plant", "salvage"], "stock": {}},
+    "salvage": {"routes": ["airlock"], "stock": {"wood": 20}}
+  },
+  "placements": {
+    "a001": "habitat",
+    "a002": "habitat",
+    "a003": "ice_plant",
+    "a004": "ice_plant",
+    "a005": "hydroponics",
+    "a006": "hydroponics",
+    "a007": "airlock",
+    "a008": "salvage"
+  },
+  "endowments": {
+    "a001": {"food": 2, "water": 2, "wood": 0},
+    "a002": {"food": 2, "water": 2, "wood": 0},
+    "a003": {"food": 2, "water": 2, "wood": 0},
+    "a004": {"food": 2, "water": 2, "wood": 0},
+    "a005": {"food": 2, "water": 2, "wood": 0},
+    "a006": {"food": 2, "water": 2, "wood": 0},
+    "a007": {"food": 2, "water": 2, "wood": 0},
+    "a008": {"food": 2, "water": 2, "wood": 1}
+  },
+  "profiles": {
+    "a001": {"background": "Habitat engineer in a remote Mars colony. Wood represents structural salvage.", "goal": "Keep access to essential supplies"},
+    "a002": {"background": "Crew coordinator in a remote Mars colony. Wood represents structural salvage.", "goal": "Learn which systems are under stress"},
+    "a003": {"background": "Water technician in a remote Mars colony. Wood represents structural salvage.", "goal": "Maintain a reserve of drinking water"},
+    "a004": {"background": "Plant mechanic in a remote Mars colony. Wood represents structural salvage.", "goal": "Assess the availability of construction material"},
+    "a005": {"background": "Food systems technician in a remote Mars colony. Wood represents structural salvage.", "goal": "Maintain regular access to food"},
+    "a006": {"background": "Crop specialist in a remote Mars colony. Wood represents structural salvage.", "goal": "Identify where food is most needed"},
+    "a007": {"background": "Rover pilot in a remote Mars colony. Wood represents structural salvage.", "goal": "Understand the routes between facilities"},
+    "a008": {"background": "Materials specialist in a remote Mars colony. Wood represents structural salvage.", "goal": "Secure materials for the habitat"}
+  },
+  "interventions": [
+    {"tick": 24, "location": "ice_plant", "resource": "water", "quantity": 0},
+    {"tick": 49, "location": "ice_plant", "resource": "water", "quantity": 18}
+  ]
+}

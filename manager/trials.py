@@ -2,9 +2,10 @@
 
 import asyncio
 import os
+from pathlib import Path
 from threading import Event, Lock
 from time import time
-from typing import Literal
+from typing import Literal, get_args
 from uuid import UUID
 
 import psycopg
@@ -36,7 +37,28 @@ active: str | None = None
 errors: dict[str, str] = {}
 
 
+Template = Literal[
+    "island",
+    "commons-study",
+    "smallville",
+    "mars",
+    "corporation",
+    "tribes",
+    "challenge",
+]
+TEMPLATES = {
+    name: Experiment.model_validate_json(
+        (
+            Path(__file__).resolve().parents[1] / "experiments" / f"{name}.json"
+        ).read_text()
+    )
+    for name in get_args(Template)
+}
+
+
 class Trial(Record):
+    template: Template = "island"
+    decision_style: Literal["standard", "menu"] = "standard"
     institutions: bool = False
     storehouses: bool = False
     name: Short
@@ -93,7 +115,31 @@ def trials():
                 "error": errors.get(r["id"]),
             }
         )
-    return {"readonly": READONLY, "runs": records, "studies": studies.TEMPLATES}
+    templates = [
+        {
+            "id": key,
+            "fixed_population": key != "island",
+            **spec.model_dump(
+                include={
+                    "name",
+                    "seed",
+                    "population",
+                    "duration_hours",
+                    "max_decisions",
+                    "decision_interval",
+                    "institutions",
+                    "storehouses",
+                }
+            ),
+        }
+        for key, spec in TEMPLATES.items()
+    ]
+    return {
+        "readonly": READONLY,
+        "runs": records,
+        "studies": studies.TEMPLATES,
+        "templates": templates,
+    }
 
 
 @router.post("/api/trials/preview")
@@ -140,17 +186,21 @@ def create(body: Trial | studies.Study):
                     for config, seconds in arms
                 ]
             return {"id": ids[0], "ids": ids}
+        base = TEMPLATES[body.template]
+        if body.template != "island" and body.population != base.population:
+            raise HTTPException(422, "This scenario has a fixed population")
         data = settings()
         ids = {f"a{i + 1:03}" for i in range(body.population)}
         config = Experiment.model_validate(
             {
-                **BASE.model_dump(),
-                **body.model_dump(),
+                **base.model_dump(),
+                "enterprises": base.enterprises if body.institutions else [],
+                **body.model_dump(exclude={"template"}),
                 "model": data["default_model"],
                 "assignments": {
                     k: v for k, v in data["assignments"].items() if k in ids
                 },
-                "profiles": {k: v for k, v in BASE.profiles.items() if k in ids},
+                "profiles": {k: v for k, v in base.profiles.items() if k in ids},
             }
         )
         start_db()
@@ -160,6 +210,11 @@ def create(body: Trial | studies.Study):
                 island(config).model_dump(),
             )
         return {"id": run}
+    except ValueError as exc:
+        raise HTTPException(
+            422,
+            "Check the model and allow enough hours for all scheduled scenario events",
+        ) from exc
     except (RuntimeError, psycopg.Error) as exc:
         raise HTTPException(503, "Check Docker Desktop and PostgreSQL") from exc
     finally:
@@ -369,6 +424,36 @@ def download(uid: UUID, kind: Literal["json", "csv", "markdown"]):
         }[kind],
         headers={
             "Content-Disposition": f'attachment; filename="{uid}.{ext}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.get("/api/runs/{uid}/periods/{days}")
+def periods(uid: UUID, days: int):
+    from fastapi.responses import StreamingResponse
+
+    from genesis.periods import generate
+
+    if days not in (1, 7):
+        raise HTTPException(422, "Choose daily or weekly reports")
+    try:
+        with Store(DSN, readonly=True) as db:
+            _, state = db.load(str(uid))
+            if state["tick"] < days * 24:
+                raise HTTPException(409, "No complete period yet")
+    except KeyError as exc:
+        raise HTTPException(404, "Unknown run") from exc
+
+    def stream():
+        with Store(DSN, readonly=True) as db:
+            yield from generate(db, str(uid), days)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/markdown",
+        headers={
+            "Content-Disposition": f'attachment; filename="{uid}-{days}d.md"',
             "X-Content-Type-Options": "nosniff",
         },
     )

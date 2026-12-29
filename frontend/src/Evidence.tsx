@@ -253,10 +253,23 @@ function Tools({ id, tick, sites = [] }: Props) {
               {type === 'markdown' ? 'Markdown' : type.toUpperCase()}
             </a>
           ))}
+          {[1, 7].map((days) => {
+            const label = days === 1 ? 'Daily digest' : 'Weekly digest'
+            return tick >= days * 24 ? (
+              <a key={days} href={path(id) + '/periods/' + days} download>
+                <Download />
+                {label}
+              </a>
+            ) : (
+              <small key={days}>
+                {label} available at hour {days * 24}
+              </small>
+            )
+          })}
         </div>
         <small>
-          Keep exports private. They can contain agent messages and individual
-          histories.
+          Markdown digests cover completed days or weeks only. Keep downloads
+          private. They may contain messages and personal histories.
         </small>
         <h2>Branch from a checkpoint</h2>
         <small>

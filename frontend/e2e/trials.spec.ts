@@ -123,7 +123,7 @@ test('reviews an international study before creating paused worlds', async ({
     if (req.method() === 'GET')
       return route.fulfill({
         json: {
-            readonly: false,
+          readonly: false,
           studies: {
             '002': ['The Intelligence Gap · International Edition', groups],
           },

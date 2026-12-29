@@ -153,3 +153,89 @@ def test_intervention_replay(client, monkeypatch):
         )
     body["change"]["location"] = "unknown"
     assert client.post(f"/api/runs/{uid}/fork", json=body).status_code == 422
+
+
+@pytest.mark.skipif(not os.getenv("TEST_DATABASE_URL"), reason="PostgreSQL required")
+def test_digest(client, monkeypatch, capsys):
+    from genesis.__main__ import main
+
+    monkeypatch.setattr(trials, "DSN", os.environ["TEST_DATABASE_URL"])
+    monkeypatch.setattr(
+        trials.LocalModels,
+        "decide",
+        lambda *args: ('{"action":"rest","summary":"Waiting"}', {}),
+    )
+    uid = client.post(
+        "/api/trials",
+        json={
+            **payload,
+            "duration_hours": 168,
+            "max_decisions": 600,
+            "decision_interval": 24,
+        },
+    ).json()["id"]
+    url = f"/api/runs/{uid}/periods/"
+    assert client.get(url + "2").status_code == 422
+    assert client.get(url + "1").status_code == 409
+    assert client.post(f"/api/trials/{uid}/start").is_success
+    monkeypatch.setattr(trials, "READONLY", True)
+    assert client.get(url + "1").text.count("# Day ") == 7
+    response = client.get(url + "7")
+    assert "attachment" in response.headers["content-disposition"]
+    assert response.text.startswith("# Week 1")
+    monkeypatch.setenv("DATABASE_URL", trials.DSN)
+    monkeypatch.setattr("sys.argv", ["genesis", "digest", uid, "--days", "7"])
+    assert main() == 0
+    assert capsys.readouterr().out == response.text
+
+
+@pytest.mark.skipif(not os.getenv("TEST_DATABASE_URL"), reason="PostgreSQL required")
+def test_scenarios(client, monkeypatch):
+    from genesis.replay import verify
+
+    monkeypatch.setattr(trials, "DSN", os.environ["TEST_DATABASE_URL"])
+    monkeypatch.setattr(
+        trials.LocalModels,
+        "decide",
+        lambda *args: ('{"action":"rest","summary":"Wait"}', {}),
+    )
+    templates = client.get("/api/trials").json()["templates"]
+    assert templates[0]["id"] == "island" and len(templates) == 7
+    assert (
+        client.post(
+            "/api/trials", json={**payload, "template": "../outside"}
+        ).status_code
+        == 422
+    )
+    for row in templates[2:]:
+        scenario = row.pop("id")
+        assert row.pop("fixed_population")
+        body = {**row, "template": scenario, "decision_style": "menu"}
+        assert (
+            client.post("/api/trials", json={**body, "population": 1}).status_code
+            == 422
+        )
+        if scenario in ("tribes", "mars"):
+            assert (
+                client.post(
+                    "/api/trials", json={**body, "duration_hours": 1}
+                ).status_code
+                == 422
+            )
+        uid = client.post("/api/trials", json=body).json()["id"]
+        assert client.post(
+            f"/api/trials/{uid}/" + ("start" if scenario == "tribes" else "step")
+        ).is_success
+        with trials.Store(trials.DSN, readonly=True) as db:
+            spec, state = db.load(uid)
+            assert spec["experiment"]["model"] == "simulated"
+            assert state["decision_style"] == "menu"
+            assert (
+                verify(db, uid, trials.VERSION)["verified_checkpoints"]
+                == state["tick"] + 1
+            )
+        if scenario == "corporation":
+            uid = client.post(
+                "/api/trials", json={**body, "institutions": False}
+            ).json()["id"]
+            assert not client.get("/api/runs/" + uid).json()["state"]["organizations"]
