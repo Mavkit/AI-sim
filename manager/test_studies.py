@@ -132,7 +132,7 @@ def test_study_launch_pause_export_replay(monkeypatch, measured):
         lambda self, reqs: [
             (
                 '{"action":"rest","summary":"wait"}',
-                {"model": self.config.assignments[ctx["id"]]},
+                {"model": self.config.assignments[ctx["id"]], "latency_ms": 1250},
             )
             for ctx, _ in reqs
         ],
@@ -151,6 +151,14 @@ def test_study_launch_pause_export_replay(monkeypatch, measured):
     assert len(client.get(f"/api/runs/{one}/comparison?end=2").json()["groups"]) == 2
     with Store(trials.DSN, readonly=True) as db:
         assert verify(db, one, trials.VERSION)["decisions"] == 8
+    updated = client.post("/api/trials/preview", json=body).json()[0]
+    assert updated["timing_samples"] == 8 and updated["seconds"] == 10
+    assert (
+        client.post("/api/trials/preview", json={**body, "language": "Danish"}).json()[
+            0
+        ]["timing_samples"]
+        == 0
+    )
 
 
 def test_local_only_and_reviewed_versions(measured):

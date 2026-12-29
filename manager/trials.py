@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+from math import ceil
 from pathlib import Path
 from threading import Event, Lock
 from time import time
@@ -142,6 +143,36 @@ def trials():
     }
 
 
+def timed_arms(body, base):
+    arms = studies.compile_study(body, base)
+    result = []
+    try:
+        with Store(DSN, readonly=True) as db:
+            for config, baseline in arms:
+                samples = db.study_timings(config, VERSION)
+                seconds = baseline
+                if len(samples) >= max(5, config.population):
+                    rounds = ceil(config.duration_hours / config.decision_interval)
+                    seconds = ceil(
+                        sum(samples)
+                        * rounds
+                        * config.population
+                        / (1000 * len(samples))
+                    )
+                result.append(
+                    (
+                        config,
+                        seconds,
+                        len(samples)
+                        if len(samples) >= max(5, config.population)
+                        else 0,
+                    )
+                )
+    except (psycopg.OperationalError, psycopg.errors.UndefinedTable):
+        return [(config, baseline, 0) for config, baseline in arms]
+    return result
+
+
 @router.post("/api/trials/preview")
 def preview(body: studies.Study):
     from .server import BASE
@@ -151,10 +182,11 @@ def preview(body: studies.Study):
             {
                 "name": config.name,
                 "seconds": estimate,
+                "timing_samples": samples,
                 "assignments": config.assignments,
                 "versions": config.model_digests,
             }
-            for config, estimate in studies.compile_study(body, BASE)
+            for config, estimate, samples in timed_arms(body, BASE)
         ]
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -169,7 +201,7 @@ def create(body: Trial | studies.Study):
     try:
         if isinstance(body, studies.Study):
             try:
-                arms = studies.compile_study(body, BASE)
+                arms = timed_arms(body, BASE)
             except (ValueError, RuntimeError) as exc:
                 raise HTTPException(422, str(exc)) from exc
             scores = settings().get("benchmarks", {})
@@ -181,6 +213,7 @@ def create(body: Trial | studies.Study):
                             "version": VERSION,
                             "experiment": config.model_dump(),
                             "estimated_seconds": seconds,
+                            "timing_samples": samples,
                             "benchmarks": {
                                 k: scores[k]
                                 for k in config.model_digests
@@ -189,7 +222,7 @@ def create(body: Trial | studies.Study):
                         },
                         island(config).model_dump(),
                     )
-                    for config, seconds in arms
+                    for config, seconds, samples in arms
                 ]
             return {"id": ids[0], "ids": ids}
         base = TEMPLATES[body.template]
