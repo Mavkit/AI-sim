@@ -25,10 +25,16 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function stub(runs: (typeof sample)[], readonly = false, failure = false) {
+function stub(
+  runs: (typeof sample)[],
+  readonly = false,
+  failure = false,
+  templates?: unknown[],
+) {
   const post = vi.fn()
   vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
-    if (options.method !== 'POST') return Response.json({ runs, readonly })
+    if (options.method !== 'POST')
+      return Response.json({ runs, readonly, templates })
     post(url, options)
     if (failure)
       return Response.json({ detail: 'Another job is active' }, { status: 409 })
@@ -165,4 +171,93 @@ it('enables organizations and contracts independently of storehouses', async () 
   const config = JSON.parse(post.mock.calls[0][1].body)
   expect(config.institutions).toBe(true)
   expect(config.storehouses).toBeUndefined()
+})
+
+const island = {
+  id: 'island',
+  name: 'The Island',
+  seed: 41,
+  population: 20,
+  duration_hours: 8760,
+  decision_interval: 4,
+  max_decisions: 100,
+  institutions: false,
+  storehouses: false,
+  fixed_population: false,
+}
+const colony = {
+  ...island,
+  id: 'colony',
+  name: 'Colony',
+  seed: 2,
+  population: 7,
+  duration_hours: 240,
+  decision_interval: 2,
+  max_decisions: 80,
+  institutions: true,
+  storehouses: true,
+  fixed_population: true,
+}
+
+it('loads scenario settings, sends locked population and permits explicit opt-outs', async () => {
+  const post = stub([], false, false, [island, colony])
+  render(<Runner busy={false} ready />)
+  await screen.findByText(/New trials start paused/)
+  fireEvent.click(button('New trial'))
+  const input = (label: string) =>
+    screen.getByLabelText(label) as HTMLInputElement
+  expect(input('Scenario').value).toBe('island')
+  expect(input('Describe available actions').checked).toBe(false)
+  fireEvent.change(input('Scenario'), { target: { value: 'colony' } })
+  expect(input('Trial name').value).toBe('Colony')
+  expect(input('Population').value).toBe('7')
+  expect(input('Population').disabled).toBe(true)
+  expect(input('Seed').value).toBe('2')
+  fireEvent.change(input('Seed'), { target: { value: '673' } })
+  for (const label of [
+    'Allow voluntary shared storehouses',
+    'Allow organizations and contracts',
+  ]) {
+    expect(input(label).checked).toBe(true)
+    fireEvent.click(input(label))
+  }
+  fireEvent.click(input('Describe available actions'))
+  fireEvent.click(button('Create trial'))
+  await screen.findByText('Paused')
+  expect(JSON.parse(post.mock.calls[0][1].body)).toEqual({
+    name: 'Colony',
+    template: 'colony',
+    seed: 673,
+    population: 7,
+    duration_hours: 240,
+    decision_interval: 2,
+    max_decisions: 80,
+    institutions: false,
+    storehouses: false,
+    decision_style: 'menu',
+  })
+})
+
+it('restores editable Island defaults when switching back from a locked scenario', async () => {
+  const post = stub([], false, false, [island, colony])
+  render(<Runner busy={false} ready />)
+  await screen.findByText(/New trials start paused/)
+  fireEvent.click(button('New trial'))
+  const picker = screen.getByLabelText('Scenario')
+  fireEvent.change(picker, { target: { value: 'colony' } })
+  fireEvent.change(picker, { target: { value: 'island' } })
+  const population = screen.getByLabelText('Population') as HTMLInputElement
+  expect(population.disabled).toBe(false)
+  expect(population.value).toBe('20')
+  fireEvent.change(population, { target: { value: '32' } })
+  fireEvent.click(button('Create trial'))
+  await screen.findByText('Paused')
+  expect(JSON.parse(post.mock.calls[0][1].body)).toEqual({
+    name: 'The Island',
+    seed: 41,
+    population: 32,
+    duration_hours: 8760,
+    decision_interval: 4,
+    max_decisions: 100,
+  })
 })

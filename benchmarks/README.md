@@ -16,3 +16,14 @@ A [single longer run](annual-m5.json) with `python -c 'from benchmarks.island im
 ## Separate native inference observations
 
 Four individual probes with local llama3.2:1b returned four structurally valid decisions. Two achieved the immediate goal. Mean latency was 684 ms with 68 output tokens per wall second and a maximum sampled model size of 1,510,389,841 bytes. These are single-session observations. The same model chose gathering 19 times and rest once during a 20-person initial round. A later four-person trial across four hours recorded 16 gathering actions including one cached repetition, eight reflection records and zero trades or conversations. Do not infer failure or emergence of institutions from these short trials. Controlled tests establish the mechanics independently.
+
+## Trading post prompt pilot
+
+Two four-hour runs on the same native llama3.2:1b installation used [the trading post](../experiments/commons-study.json), seed 71, six colocated adults and goals that include trade and collective management. Both verified all five checkpoints by replay. These local IDs identify private evidence on the research machine.
+
+| Decision style | Run | Accepted actions | Ratified at hour 4 |
+|---|---|---|---|
+| Standard | `44a42c4a-abd6-4d74-a966-e1175dc7d398` | 12 gathers | 0 |
+| Menu | `e8c5fbce-7a33-4c29-8bc5-259217bdc472` | 6 charter proposals, 6 enlistments, 1 gather | 2 clubs, 1 council, 1 enterprise |
+
+An interaction triggered an extra decision in the menu run. Two more enterprise proposals remained pending. Each condition has one sample. The menu changes multiple prompt features and sampling is stochastic. This pilot motivates replication and does not establish causality or spontaneous formation in an unprimed population.

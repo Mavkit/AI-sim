@@ -1,0 +1,60 @@
+{
+  "setting": "Local trading settlement",
+  "name": "Autonomous Corporation",
+  "hypothesis": "Does the founding enterprise grow its treasury through sales and contracted labor while retaining members?",
+  "model": "qwen2.5:3b",
+  "seed": 523,
+  "population": 10,
+  "duration_hours": 72,
+  "decision_interval": 4,
+  "max_decisions": 720,
+  "timeout_seconds": 60,
+  "institutions": true,
+  "storehouses": true,
+  "sites": {
+    "exchange": {"routes": ["warehouse", "timber_yard", "farm", "waterworks"], "stock": {"food": 8, "water": 8, "wood": 15}},
+    "warehouse": {"routes": ["exchange", "timber_yard"], "stock": {"food": 3, "wood": 4}},
+    "timber_yard": {"routes": ["warehouse", "exchange"], "stock": {"wood": 45}},
+    "farm": {"routes": ["exchange", "waterworks"], "stock": {"food": 50}},
+    "waterworks": {"routes": ["farm", "exchange"], "stock": {"water": 70}}
+  },
+  "placements": {
+    "a001": "exchange",
+    "a002": "exchange",
+    "a003": "exchange",
+    "a004": "exchange",
+    "a005": "exchange",
+    "a006": "exchange",
+    "a007": "warehouse",
+    "a008": "timber_yard",
+    "a009": "farm",
+    "a010": "waterworks"
+  },
+  "endowments": {
+    "a001": {"food": 2, "water": 2, "wood": 1},
+    "a002": {"food": 2, "water": 2, "wood": 1},
+    "a003": {"food": 2, "water": 2, "wood": 1},
+    "a004": {"food": 2, "water": 2, "wood": 1},
+    "a005": {"food": 2, "water": 2, "wood": 1},
+    "a006": {"food": 2, "water": 2, "wood": 0},
+    "a007": {"food": 2, "water": 2, "wood": 0},
+    "a008": {"food": 2, "water": 2, "wood": 4},
+    "a009": {"food": 5, "water": 2, "wood": 0},
+    "a010": {"food": 2, "water": 5, "wood": 0}
+  },
+  "profiles": {
+    "a001": {"background": "Meridian Supply founder and current leader in a local barter economy", "goal": "Maintain a viable supply business"},
+    "a002": {"background": "Meridian Supply member and procurement planner in a local barter economy", "goal": "Keep enough materials on hand"},
+    "a003": {"background": "Meridian Supply member and financial analyst in a local barter economy", "goal": "Evaluate the value of the shared reserves"},
+    "a004": {"background": "Meridian Supply member and operations specialist in a local barter economy", "goal": "Find ways to improve labor efficiency"},
+    "a005": {"background": "Meridian Supply member and designer in a local barter economy", "goal": "Explore new uses for available resources"},
+    "a006": {"background": "Independent contractor in a local barter economy", "goal": "Find a good return for time spent working"},
+    "a007": {"background": "Independent logistics worker in a local barter economy", "goal": "Evaluate available work and trading opportunities"},
+    "a008": {"background": "Independent timber supplier in a local barter economy", "goal": "Secure water for the next several days"},
+    "a009": {"background": "Independent food supplier in a local barter economy", "goal": "Find a source of building materials"},
+    "a010": {"background": "Independent water supplier in a local barter economy", "goal": "Find a reliable food source"}
+  },
+  "enterprises": [
+    {"founder": "a001", "title": "Meridian Supply", "location": "exchange", "members": ["a001", "a002", "a003", "a004", "a005"], "leader": "a001", "treasury": {"food": 18, "water": 14, "wood": 12}}
+  ]
+}

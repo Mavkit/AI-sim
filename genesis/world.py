@@ -49,7 +49,28 @@ class Intervention(StockChange):
     tick: int = Field(ge=1, le=8760)
 
 
+class Connection(Record):
+    tick: int = Field(ge=1, le=8760)
+    left: Location
+    right: Location
+
+
+class InitialEnterprise(Record):
+    founder: str
+    title: Short = Field(max_length=40)
+    members: list[str] = Field(min_length=2, max_length=100)
+    location: Location
+    leader: str
+    treasury: dict[Resource, Amount]
+
+
 class Experiment(Record):
+    setting: Short | None = None
+    decision_style: Literal["standard", "menu"] = "standard"
+    placements: dict[str, Location] = Field(default_factory=dict)
+    endowments: dict[str, dict[Resource, Amount]] = Field(default_factory=dict)
+    connections: list[Connection] = Field(default_factory=list, max_length=100)
+    enterprises: list[InitialEnterprise] = Field(default_factory=list, max_length=100)
     institutions: bool = False
     interventions: list[Intervention] = Field(default_factory=list, max_length=100)
 
@@ -77,10 +98,45 @@ class Experiment(Record):
 
     @model_validator(mode="after")
     def check_routes(self) -> Self:
-        if (set(self.assignments) | set(self.profiles)) - {
-            f"a{i + 1:03}" for i in range(self.population)
-        }:
+        if (
+            set(self.assignments)
+            | set(self.profiles)
+            | set(self.placements)
+            | set(self.endowments)
+        ) - {f"a{i + 1:03}" for i in range(self.population)}:
             raise ValueError("Unknown agent assignment or profile")
+        if set(self.placements.values()) - self.sites.keys():
+            raise ValueError("Unknown starting location")
+        founders = set()
+        for firm in self.enterprises:
+            if (
+                not self.institutions
+                or firm.founder in founders
+                or len(set(firm.members)) != len(firm.members)
+                or not {firm.founder, firm.leader} <= set(firm.members)
+                or any(
+                    self.placements.get(member) != firm.location
+                    for member in firm.members
+                )
+            ):
+                raise ValueError(
+                    "Require enabled institutions and distinct, colocated founders and members including the leader"
+                )
+            founders.add(firm.founder)
+        routes = {k: set(v.routes) for k, v in self.sites.items()}
+        for link in self.connections:
+            if link.tick > self.duration_hours or link.left == link.right:
+                raise ValueError("Invalid opening hour or crossing")
+            for origin, dest in [(link.left, link.right), (link.right, link.left)]:
+                if (
+                    origin not in routes
+                    or dest in routes[origin]
+                    or len(routes[origin]) >= 12
+                ):
+                    raise ValueError(
+                        "Require a new route between known sites with available capacity"
+                    )
+                routes[origin].add(dest)
         hours = set()
         for event in self.interventions:
             if (
@@ -131,6 +187,8 @@ class Agent(Record):
 
 
 class World(Record):
+    setting: Short | None = None
+    decision_style: Literal["standard", "menu"] = "standard"
     institutions: bool = False
     orders: dict[str, enterprise.Order] = Field(default_factory=dict)
     contracts: dict[str, market.Contract] = Field(default_factory=dict)
@@ -222,6 +280,12 @@ def island(config: Experiment) -> World:
                 )
             }
         )
+        if actor in config.placements:
+            agent.location = config.placements[actor]
+        agent.inventory.update(config.endowments.get(actor, {}))
+        if config.setting:
+            agent.background = f"Worked in {agent.skill} before arriving"
+            agent.ambition = agent.ambition.replace("the island", "the settlement")
         if profile := config.profiles.get(actor):
             agent.traits.update(profile.traits)
             agent = agent.model_copy(
@@ -229,6 +293,22 @@ def island(config: Experiment) -> World:
             )
             agents[actor] = agent
     return World(
+        setting=config.setting,
+        decision_style=config.decision_style,
+        organizations={
+            f.founder: governance.Organization(
+                title=f.title,
+                kind="enterprise",
+                rule="majority",
+                location=f.location,
+                proposed_at=0,
+                ratified_at=0,
+                members=f.members,
+                leader=f.leader,
+                treasury={"food": 0, "water": 0, "wood": 0, **f.treasury},
+            )
+            for f in config.enterprises
+        },
         institutions=config.institutions,
         storehouses=config.storehouses,
         sites={k: v.model_copy(deep=True) for k, v in config.sites.items()},
@@ -273,6 +353,10 @@ def perceive(world: World, actor: str, limit: int = 4) -> dict:
         "social": social.view(agent, ids, world.tick),
         "recall": recalled,
     }
+    if world.setting:
+        context["setting"] = world.setting
+    if world.decision_style == "menu":
+        context["decision_style"] = "menu"
     if world.institutions:
         context["enterprise_orders"] = enterprise.view(world, actor)
         context["contracts"] = market.view(world, actor)
