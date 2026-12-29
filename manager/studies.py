@@ -1,0 +1,173 @@
+"""Compile matched study arms into ordinary, immutable Island configurations."""
+
+from collections import Counter
+from math import ceil
+from random import Random
+from time import time
+from typing import Annotated, Literal
+
+from pydantic import Field, model_validator
+
+from genesis.world import Experiment, Record, Short
+
+from . import native
+from .registry import MUNIN, REGISTRY
+
+INTERNATIONAL = {key: 4 for key in REGISTRY}
+TEMPLATES = {
+    "001": ("Baseline", {"gpt-oss:20b": 20}),
+    "002": ("The Intelligence Gap · International Edition", INTERNATIONAL),
+    "003": ("European Comparison", {"ministral-3:8b": 10, MUNIN: 10}),
+    "004": ("Parallel Civilizations", INTERNATIONAL),
+    "005": ("Model Crossover", INTERNATIONAL),
+    "smoke": ("Mixed-model smoke test", dict.fromkeys(INTERNATIONAL, 1)),
+}
+# Design records only. There is deliberately no remote provider or launch route.
+FUTURE = {
+    "The Outsider": {"local": 19, "external": 1},
+    "The Rivals": {"local": 18, "external": 2},
+}
+Model = Annotated[str, Field(pattern=r"^[A-Za-z0-9._:/-]{1,100}$")]
+Seed = Annotated[int, Field(ge=-(2**53 - 1), le=2**53 - 1)]
+
+
+class Study(Record):
+    template: Literal["001", "002", "003", "004", "005", "smoke"]
+    groups: dict[Model, Annotated[int, Field(ge=1, le=100)]] | None = Field(
+        default=None, min_length=1, max_length=20
+    )
+    reviewed_versions: dict[Model, Short] | None = Field(default=None, max_length=21)
+    seed: Seed = 41
+    assignment_seed: Seed = 41
+    language: Short = "English"
+    duration_hours: int = Field(default=24, ge=1, le=8760)
+    decision_interval: int = Field(default=4, ge=1, le=24)
+    context_limit: int = Field(default=4096, ge=4096, le=32768)
+    max_tokens: int | None = Field(default=None, ge=4096, le=2**53 - 1)
+    memory_limit_gib: int | None = Field(default=None, ge=1, le=1024)
+    keep_alive_seconds: int = Field(default=300, ge=0, le=3600)
+    concurrency: int = Field(default=1, ge=1, le=4)
+    reasoning: Literal["off", "low", "medium", "high"] = "off"
+    observer_model: Model | None = None
+    deadline: int | None = Field(default=None, ge=1, le=2**53 - 1)
+
+    @model_validator(mode="after")
+    def limits(self):
+        groups = self.groups or TEMPLATES[self.template][1]
+        size = sum(groups.values())
+        if size > 100 or (self.template == "005" and max(groups.values()) * 2 > size):
+            raise ValueError("Require at most 100 adults and no majority for crossover")
+        if self.max_tokens and self.max_tokens < self.context_limit * size:
+            raise ValueError("Budget must cover a complete round")
+        if self.deadline and self.deadline <= time():
+            raise ValueError("Choose a future stopping time")
+        return self
+
+
+def allocations(request: Study) -> list[dict[str, str]]:
+    groups = request.groups or TEMPLATES[request.template][1]
+    actors = [f"a{i + 1:03}" for i in range(sum(groups.values()))]
+    Random(f"assignment:{request.assignment_seed}").shuffle(actors)
+    if request.template == "004":
+        return [dict.fromkeys(actors, name) for name in sorted(groups)]
+    labels = [name for name in sorted(groups) for _ in range(groups[name])]
+    arms = [dict(zip(actors, labels, strict=True))]
+    if request.template == "005":
+        # Each contiguous block moves by at least its own length.
+        n = max(groups.values())
+        arms.append(dict(zip(actors, labels[n:] + labels[:n], strict=True)))
+    return arms
+
+
+def qualify(names: set[str]) -> tuple[dict[str, str], dict[str, float]]:
+    from .server import settings
+
+    data = settings()
+    installed = {row["name"]: row for row in native.inventory()["models"]}
+    digests = {}
+    latency = {}
+    problems = []
+    for name in sorted(names):
+        if name.startswith("provider:"):
+            problems.append(
+                f"{name} is reserved for provider aliases. Use a local Ollama tag"
+            )
+            continue
+        row = installed.get(name, {})
+        digest = row.get("digest")
+        stats = data.get("benchmarks", {}).get(name, {})
+        if name == MUNIN and (
+            not digest or data.get("verified_munin_digest") != digest
+        ):
+            problems.append(f"{name} needs a provenance-verified local conversion")
+        elif not digest or "cloud" in name.lower():
+            problems.append(f"{name} missing locally")
+        elif name in REGISTRY and name != MUNIN and digest != REGISTRY[name]["version"]:
+            problems.append(f"{name} differs from the verified registry version")
+        elif (
+            stats.get("digest") != digest
+            or stats.get("trials", 0) < 2
+            or not stats.get("accepted")
+            or not stats.get("latency_ms")
+        ):
+            problems.append(
+                f"{name} needs a successful repeated benchmark for this version"
+            )
+        else:
+            digests[name] = digest
+            latency[name] = stats["latency_ms"]
+    if problems:
+        raise RuntimeError(". ".join(problems))
+    return digests, latency
+
+
+def compile_study(request: Study, base: Experiment):
+    arms = allocations(request)
+    names = {name for arm in arms for name in arm.values()}
+    if request.observer_model:
+        names.add(request.observer_model)
+    digests, latency = qualify(names)
+    if request.reviewed_versions is not None and digests != request.reviewed_versions:
+        raise RuntimeError(
+            "A model changed. Check the revised versions before creating this study."
+        )
+    output = []
+    for i, arm in enumerate(arms, 1):
+        label = TEMPLATES[request.template][0]
+        if request.groups and request.groups != TEMPLATES[request.template][1]:
+            label += " · custom"
+        counts = Counter(arm.values())
+        rounds = ceil(request.duration_hours / request.decision_interval)
+        estimate = ceil(
+            rounds * sum(latency[name] * n for name, n in counts.items()) / 1000
+        )
+        options = request.model_dump(
+            exclude={"groups", "template", "reviewed_versions"}
+        )
+        config = Experiment.model_validate(
+            {
+                **base.model_dump(),
+                **options,
+                "study": f"international-v1/{request.template}",
+                "name": f"{request.template} · {label}"
+                + (f" · {i}" if len(arms) > 1 else ""),
+                "hypothesis": "How do observed outcomes vary with assignment under common Island rules?",
+                "population": len(arm),
+                "profiles": {},
+                "assignments": arm,
+                "model": arm["a001"],
+                "model_digests": {
+                    k: digests[k]
+                    for k in digests
+                    if k in counts or k == request.observer_model
+                },
+                "max_decisions": request.duration_hours * len(arm),
+                "record_responses": True,
+                "react_to_messages": False,
+                "institutions": True,
+                "storehouses": True,
+                "timeout_seconds": 180,
+            }
+        )
+        output.append((config, estimate))
+    return output

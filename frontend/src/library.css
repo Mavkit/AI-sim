@@ -1,0 +1,58 @@
+.library .controls {
+  padding: 16px 24px;
+  background: #111822;
+  border-bottom: 1px solid var(--edge);
+}
+.library .controls label {
+  margin: 0;
+}
+.library .controls .row {
+  margin-top: 12px;
+  align-items: end;
+}
+.library .controls label {
+  flex: 1 1 175px;
+}
+.library input,
+.library textarea {
+  display: block;
+  color: inherit;
+  font: inherit;
+  background: #0f161f;
+  border: 1px solid #354456;
+  padding: 10px 12px;
+  border-radius: 8px;
+  width: 100%;
+  min-width: 0;
+  margin-top: 7px;
+}
+.library details {
+  margin-top: 12px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.library summary {
+  color: var(--mint);
+  cursor: pointer;
+}
+.library a {
+  color: var(--mint);
+}
+.library textarea {
+  resize: vertical;
+  font-family: monospace;
+}
+.library .facts {
+  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+}
+.library .facts dd {
+  overflow-wrap: anywhere;
+}
+.assign .group {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+.assign .group label {
+  margin: 0;
+}

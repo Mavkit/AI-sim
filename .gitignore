@@ -1,9 +1,10 @@
-.venv/
+.venv
 __pycache__/
 .pytest_cache/
 *.egg-info/
 .env
 .ruff_cache/
-frontend/node_modules/
+frontend/node_modules
 frontend/dist/
 .genesis/
+.DS_Store

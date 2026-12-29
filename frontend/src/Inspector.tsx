@@ -1,3 +1,4 @@
+import Comparison from './Comparison'
 import Evidence from './Evidence'
 import Institutions, {
   type Change,
@@ -56,6 +57,7 @@ type Agent = {
   traits: Scores
   memory?: { observations: Observation[]; episodes: Episode[] }
   bonds?: Record<string, Bond>
+  pacts?: Record<string, Record<string, string>>
 }
 type Decision = Change & {
   actor: string
@@ -81,6 +83,7 @@ type Storehouse = {
   materials: Scores
 }
 type Snapshot = {
+  models?: Record<string, string>
   state: InstitutionsState & {
     agents: Agents
     tick: number
@@ -120,7 +123,7 @@ function useRead<T>(url: string, revision: number) {
     return () => controller.abort()
   }, [url, revision])
   // Retain the last frame during a checkpoint refresh, never across runs.
-  return result?.url === url ? result : undefined
+  return result?.url.split('?')[0] === url.split('?')[0] ? result : undefined
 }
 
 function list(values: Scores) {
@@ -217,7 +220,10 @@ function Relationships({
 }) {
   const peers = Object.keys(agents).filter(
     (peer) =>
-      peer !== id && (agents[id].bonds?.[peer] || agents[peer].bonds?.[id]),
+      peer !== id &&
+      (agents[id].bonds?.[peer] ||
+        agents[peer].bonds?.[id] ||
+        agents[id].pacts?.[peer]),
   )
   if (!peers.length) return <small>No relationships recorded.</small>
   return (
@@ -232,6 +238,14 @@ function Relationships({
             Inspect {agents[peer].name}
             <ArrowRight />
           </button>
+          {agents[id].pacts?.[peer] ? (
+            <small>
+              Agreements ·{' '}
+              {Object.entries(agents[id].pacts?.[peer] ?? {})
+                .map(([kind, terms]) => kind + ' · ' + terms)
+                .join(', ')}
+            </small>
+          ) : null}
           {[
             [id, peer],
             [peer, id],
@@ -368,7 +382,15 @@ function History({
   )
 }
 
-function Profile({ agent: a }: { agent: Agent }) {
+function Profile({
+  agent: a,
+  model,
+  events,
+}: {
+  agent: Agent
+  model?: string
+  events: Decision[]
+}) {
   return (
     <div className="ins-profile">
       <h3>{a.name}</h3>
@@ -377,6 +399,17 @@ function Profile({ agent: a }: { agent: Agent }) {
       </small>
       {a.background && <p>{a.background}</p>}
       {[
+        ['Assigned model', model],
+        ['Latest recorded action', events.at(-1)?.proposal?.action],
+        [
+          'Recent decisions',
+          events.length
+            ? events.filter((e) => e.outcome === 'accepted').length +
+              ' / ' +
+              events.length +
+              ' accepted'
+            : undefined,
+        ],
         ['Current goal', a.goal],
         ['Plan', a.plan],
         ['Ambition', a.ambition],
@@ -437,17 +470,164 @@ function mapNodes(sites: Sites, agents: Agents) {
   return { nodes, width: columns * 324, height: offsets.at(-1)! }
 }
 
+const lenses = [
+  'Individuals',
+  'Model groups',
+  'Social groups',
+  'Economic status',
+  'Political affiliations',
+  'Relationship network',
+]
+function layer(snapshot: Snapshot, lens: string) {
+  const { agents, organizations = {} } = snapshot.state
+  const ids = Object.keys(agents).sort()
+  function category(id: string) {
+    if (lens === 'Individuals') return id
+    if (lens === 'Model groups' || lens === 'Relationship network')
+      return snapshot.models?.[id] || 'Unrecorded'
+    if (lens === 'Economic status')
+      return (
+        Object.values(agents[id].inventory).reduce((a, b) => a + b, 0) +
+        ' items'
+      )
+    return (
+      Object.entries(organizations)
+        .filter(
+          ([, o]) =>
+            o.members.includes(id) &&
+            (lens === 'Political affiliations'
+              ? o.kind === 'council'
+              : o.kind !== 'council'),
+        )
+        .map(([key, o]) => o.title + ' (' + key + ')')
+        .sort()
+        .join(' + ') || 'Unaffiliated'
+    )
+  }
+  const labels = Array.from(new Set(ids.map(category))).sort()
+  const color = (label: string) =>
+    'hsl(' + ((labels.indexOf(label) * 137 + 160) % 360) + ' 65% 69%)'
+  return { category, labels, color }
+}
+
+function Network({
+  agents,
+  choose,
+  id,
+  colors,
+  zoom,
+}: {
+  agents: Agents
+  choose: (key: string) => void
+  id: string
+  colors: ReturnType<typeof layer>
+  zoom: number
+}) {
+  const keys = Object.keys(agents).sort()
+  const size = Math.max(400, Math.ceil(keys.length * 21))
+  const nodes = keys.map((key, i) => {
+    const angle = (i * 2 * Math.PI) / keys.length - Math.PI / 2
+    return {
+      key,
+      x: size / 2 + Math.cos(angle) * (size / 2 - 40),
+      y: size / 2 + Math.sin(angle) * (size / 2 - 40),
+    }
+  })
+  return (
+    <svg
+      role="group"
+      aria-label="Relationship network"
+      viewBox={'0 0 ' + size + ' ' + size}
+      style={{ width: size * zoom, height: size * zoom }}
+    >
+      {nodes.flatMap((a, i) =>
+        nodes.slice(i + 1).map((b) => {
+          const left = agents[a.key].bonds?.[b.key],
+            right = agents[b.key].bonds?.[a.key]
+          if (!left && !right && !agents[a.key].pacts?.[b.key]) return null
+          const selected = [a.key, b.key].includes(id)
+          return (
+            <line
+              key={a.key + b.key}
+              x1={a.x}
+              x2={b.x}
+              y1={a.y}
+              y2={b.y}
+              stroke={
+                (left?.trust ?? 0) + (right?.trust ?? 0) < 0
+                  ? '#f8c77e'
+                  : 'var(--mint)'
+              }
+              opacity={selected ? 1 : 0.22}
+              strokeWidth={selected ? 2 : 1}
+            >
+              <title>
+                {agents[a.key].name} → {agents[b.key].name} · trust{' '}
+                {left?.trust ?? 'unknown'} · reverse {right?.trust ?? 'unknown'}
+              </title>
+            </line>
+          )
+        }),
+      )}
+      {nodes.map(({ key, x, y }) => (
+        <g
+          key={key}
+          className="ins-person"
+          tabIndex={0}
+          role="button"
+          aria-pressed={id === key}
+          aria-label={'Trace ' + agents[key].name}
+          onClick={() => choose(key)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              choose(key)
+            }
+          }}
+          transform={'translate(' + x + ' ' + y + ')'}
+        >
+          <title>
+            {agents[key].name} · {colors.category(key)}
+          </title>
+          <rect
+            width={52}
+            height={32}
+            x={-26}
+            y={-16}
+            rx={12}
+            style={{ fill: colors.color(colors.category(key)) }}
+            strokeWidth={id === key ? 5 : 1}
+          />
+          <text
+            textAnchor="middle"
+            y={4}
+            fontSize={12}
+            style={{ fill: '#0b131a' }}
+          >
+            {agents[key].name.slice(0, 7)}
+          </text>
+        </g>
+      ))}
+    </svg>
+  )
+}
+
 function SiteMap({
+  snapshot,
   sites,
   agents,
   id,
   choose,
 }: {
+  snapshot: Snapshot
   sites: Sites
   agents: Agents
   id: string
   choose: (key: string) => void
 }) {
+  const [lens, setLens] = useState(lenses[0])
+  const colors = layer(snapshot, lens)
+  const graph = lens === 'Relationship network'
   const [zoom, setZoom] = useState(1)
   const marker = useId()
   const { nodes, width, height } = mapNodes(sites, agents)
@@ -456,7 +636,7 @@ function SiteMap({
       <div className="row">
         <h2>
           <MapPinned />
-          Locations and routes
+          {graph ? 'Relationship network' : 'Locations and routes'}
         </h2>
         <div className="actions">
           <button
@@ -478,126 +658,170 @@ function SiteMap({
           </button>
         </div>
       </div>
+      <label>
+        Color by
+        <select value={lens} onChange={(e) => setLens(e.target.value)}>
+          {lenses.map((name) => (
+            <option key={name}>{name}</option>
+          ))}
+        </select>
+      </label>
+      {lens !== 'Individuals' && (
+        <small className="ins-legend">
+          {colors.labels.map((label) => (
+            <span
+              key={label}
+              style={{ '--swatch': colors.color(label) } as React.CSSProperties}
+            >
+              {label}
+            </span>
+          ))}
+        </small>
+      )}
       <small>
-        Select a person to inspect them. Scroll to pan. Arrows show allowed
-        travel.
+        {graph
+          ? 'Nodes show model groups. Select a person to highlight recorded ties. Amber indicates negative combined trust. Use Relationships for directional scores.'
+          : 'Select a person to inspect them. Scroll to pan. Arrows show allowed travel.'}
       </small>
       <div
         className="ins-viewport"
         tabIndex={0}
-        aria-label="Scrollable route diagram"
+        aria-label={graph ? 'Scrollable network' : 'Scrollable route diagram'}
         role="region"
       >
-        <svg
-          role="group"
-          aria-label="Sites, stocks and occupants"
-          viewBox={'0 0 ' + width + ' ' + height}
-          style={{ width: width * zoom, height: height * zoom }}
-        >
-          <defs>
-            <marker
-              id={marker}
-              markerWidth="6"
-              markerHeight="6"
-              refX="5"
-              refY="3"
-              orient="auto-start-reverse"
-            >
-              <path d="M0,0 L6,3 L0,6 z" fill="#88b4d3" />
-            </marker>
-          </defs>
-          {nodes.flatMap((a) =>
-            sites[a.name].routes.map((name) => {
-              const b = nodes.find((node) => node.name === name)!
-              const both = sites[b.name].routes.includes(a.name)
-              if (both && a.name > b.name) return null
-              const x = a.x + 132,
-                y = a.y + a.height / 2,
-                dx = b.x - a.x,
-                dy = b.y + b.height / 2 - y
-              const gap = (h: number) =>
-                Math.min(136 / Math.abs(dx), (h / 2 + 4) / Math.abs(dy))
-              return (
-                <line
-                  key={a.name + '>' + name}
-                  x1={x + dx * gap(a.height)}
-                  y1={y + dy * gap(a.height)}
-                  x2={x + dx * (1 - gap(b.height))}
-                  y2={y + dy * (1 - gap(b.height))}
-                  stroke="#88b4d3"
-                  strokeWidth="2"
-                  markerEnd={'url(#' + marker + ')'}
-                  markerStart={both ? 'url(#' + marker + ')' : undefined}
-                >
-                  <title>
-                    {a.name} {both ? '↔' : '→'} {name}
-                  </title>
-                </line>
-              )
-            }),
-          )}
-          {nodes.map(({ name, group, height, x, y }) => (
-            <g
-              key={name}
-              transform={'translate(' + x + ' ' + y + ')'}
-              role="group"
-              aria-label={
-                name +
-                ' · routes to ' +
-                (sites[name].routes.join(', ') || 'nowhere')
-              }
-            >
-              <rect
-                width="264"
-                height={height}
-                rx="14"
-                fill="#182838"
-                stroke={group.includes(id) ? 'var(--mint)' : '#3e5a75'}
-              />
-              <text x="16" y="28" fontWeight="650" fill="#eff7ff">
-                {name}
-              </text>
-              <text x="16" y="49" fontSize="13" fill="#a8c1d8">
-                {list(sites[name].stock) || 'No supplies recorded'}
-              </text>
-              <text x="16" y="71" fontSize="12" fill="#a8c1d8">
-                {group.length} present
-              </text>
-              {group.map((key, i) => (
-                <g
-                  key={key}
-                  role="button"
-                  className="ins-person"
-                  tabIndex={0}
-                  aria-pressed={id === key}
-                  aria-label={'Select ' + agents[key].name + ' at ' + name}
-                  transform={
-                    'translate(' +
-                    (34 + 49 * (i % 5)) +
-                    ' ' +
-                    (101 + 44 * Math.floor(i / 5)) +
-                    ')'
-                  }
-                  onClick={() => choose(key)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      choose(key)
+        {graph ? (
+          <Network
+            agents={agents}
+            choose={choose}
+            colors={colors}
+            zoom={zoom}
+            id={id}
+          />
+        ) : (
+          <svg
+            role="group"
+            aria-label="Sites, stocks and occupants"
+            viewBox={'0 0 ' + width + ' ' + height}
+            style={{ width: width * zoom, height: height * zoom }}
+          >
+            <defs>
+              <marker
+                id={marker}
+                markerWidth="6"
+                markerHeight="6"
+                refX="5"
+                refY="3"
+                orient="auto-start-reverse"
+              >
+                <path d="M0,0 L6,3 L0,6 z" fill="#88b4d3" />
+              </marker>
+            </defs>
+            {nodes.flatMap((a) =>
+              sites[a.name].routes.map((name) => {
+                const b = nodes.find((node) => node.name === name)!
+                const both = sites[b.name].routes.includes(a.name)
+                if (both && a.name > b.name) return null
+                const x = a.x + 132,
+                  y = a.y + a.height / 2,
+                  dx = b.x - a.x,
+                  dy = b.y + b.height / 2 - y
+                const gap = (h: number) =>
+                  Math.min(136 / Math.abs(dx), (h / 2 + 4) / Math.abs(dy))
+                return (
+                  <line
+                    key={a.name + '>' + name}
+                    x1={x + dx * gap(a.height)}
+                    y1={y + dy * gap(a.height)}
+                    x2={x + dx * (1 - gap(b.height))}
+                    y2={y + dy * (1 - gap(b.height))}
+                    stroke="#88b4d3"
+                    strokeWidth="2"
+                    markerEnd={'url(#' + marker + ')'}
+                    markerStart={both ? 'url(#' + marker + ')' : undefined}
+                  >
+                    <title>
+                      {a.name} {both ? '↔' : '→'} {name}
+                    </title>
+                  </line>
+                )
+              }),
+            )}
+            {nodes.map(({ name, group, height, x, y }) => (
+              <g
+                key={name}
+                transform={'translate(' + x + ' ' + y + ')'}
+                role="group"
+                aria-label={
+                  name +
+                  ' · routes to ' +
+                  (sites[name].routes.join(', ') || 'nowhere')
+                }
+              >
+                <rect
+                  width="264"
+                  height={height}
+                  rx="14"
+                  fill="#182838"
+                  stroke={group.includes(id) ? 'var(--mint)' : '#3e5a75'}
+                />
+                <text x="16" y="28" fontWeight="650" fill="#eff7ff">
+                  {name}
+                </text>
+                <text x="16" y="49" fontSize="13" fill="#a8c1d8">
+                  {list(sites[name].stock) || 'No supplies recorded'}
+                </text>
+                <text x="16" y="71" fontSize="12" fill="#a8c1d8">
+                  {group.length} present
+                </text>
+                {group.map((key, i) => (
+                  <g
+                    key={key}
+                    role="button"
+                    className="ins-person"
+                    tabIndex={0}
+                    aria-pressed={id === key}
+                    aria-label={'Select ' + agents[key].name + ' at ' + name}
+                    transform={
+                      'translate(' +
+                      (34 + 49 * (i % 5)) +
+                      ' ' +
+                      (101 + 44 * Math.floor(i / 5)) +
+                      ')'
                     }
-                  }}
-                >
-                  <title>
-                    {agents[key].name} · {key}
-                  </title>
-                  <rect width="44" height="38" x="-22" y="-19" rx="10" />
-                  <text textAnchor="middle" y="4" fontSize="12">
-                    {agents[key].name}
-                  </text>
-                </g>
-              ))}
-            </g>
-          ))}
-        </svg>
+                    onClick={() => choose(key)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        choose(key)
+                      }
+                    }}
+                  >
+                    <title>
+                      {agents[key].name} · {key} · {colors.category(key)}
+                    </title>
+                    <rect
+                      style={{ fill: colors.color(colors.category(key)) }}
+                      strokeWidth={id === key ? 5 : 1}
+                      width="44"
+                      height="38"
+                      x="-22"
+                      y="-19"
+                      rx="10"
+                    />
+                    <text
+                      style={{ fill: '#0b131a' }}
+                      textAnchor="middle"
+                      y="4"
+                      fontSize="12"
+                    >
+                      {agents[key].name}
+                    </text>
+                  </g>
+                ))}
+              </g>
+            ))}
+          </svg>
+        )}
       </div>
     </section>
   )
@@ -720,6 +944,7 @@ function Trial({ snapshot }: { snapshot: Snapshot }) {
       </label>
       {snapshot.state.sites && Object.keys(snapshot.state.sites).length > 0 && (
         <SiteMap
+          snapshot={snapshot}
           sites={snapshot.state.sites}
           agents={agents}
           id={id}
@@ -728,7 +953,15 @@ function Trial({ snapshot }: { snapshot: Snapshot }) {
       )}
       <div className="ins-panels">
         <div>
-          <Profile agent={agents[id]} />
+          <Profile
+            agent={agents[id]}
+            model={snapshot.models?.[id]}
+            events={snapshot.events.filter(
+              (e) =>
+                e.actor === id &&
+                (!e.source || e.source === 'model' || e.source === 'routine'),
+            )}
+          />
           <LocalStore snapshot={snapshot} id={id} />
         </div>
         <div className="card">
@@ -783,10 +1016,22 @@ function Trial({ snapshot }: { snapshot: Snapshot }) {
   )
 }
 
-function Detail({ id, revision }: { id: string; revision: number }) {
+function Detail({
+  id,
+  revision,
+  latest,
+}: {
+  id: string
+  revision: number
+  latest: number
+}) {
+  const [at, seek] = useState<number>()
+
   const result = useRead<Snapshot>(
-    '/api/runs/' + encodeURIComponent(id),
-    revision,
+    '/api/runs/' +
+      encodeURIComponent(id) +
+      (at === undefined ? '' : '?tick=' + at),
+    at === undefined ? revision : 0,
   )
   if (result?.failed)
     return <small>Could not read the checkpoint. Refresh to retry.</small>
@@ -798,6 +1043,24 @@ function Detail({ id, revision }: { id: string; revision: number }) {
         id={id}
         tick={result.data.state.tick}
       />
+      {latest > 0 && (
+        <div className="row checkpoint">
+          <label>
+            View checkpoint · {at === undefined ? 'Latest' : 'Hour ' + at}
+            <input
+              type="range"
+              min={0}
+              max={latest}
+              value={at ?? latest}
+              onChange={(e) => seek(+e.target.value)}
+            />
+          </label>
+          <button disabled={at === undefined} onClick={() => seek(undefined)}>
+            Follow latest
+          </button>
+        </div>
+      )}
+      <Comparison id={id} tick={result.data.state.tick} />
       <Trial snapshot={result.data} />
     </>
   )
@@ -882,7 +1145,12 @@ function Runs() {
               ))}
             </select>
           </label>
-          <Detail id={id} revision={revision} />
+          <Detail
+            key={id}
+            id={id}
+            latest={runs.find((r) => r.id === id)?.tick ?? 0}
+            revision={revision}
+          />
         </>
       )}
     </>

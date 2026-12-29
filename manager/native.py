@@ -4,6 +4,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import subprocess
 import time
 from collections.abc import Iterator
@@ -13,11 +14,13 @@ from http.client import HTTPConnection, HTTPException, HTTPResponse
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from .registry import MUNIN, REGISTRY
+
 GIB = 1024**3
 # Approximate download sizes, not measurements. Prefer actual installed sizes.
 CATALOG = {
     "qwen2.5:3b": 1_900_000_000,
-    "llama3.2:1b": 1_300_000_000,
+    **{name: row["size"] for name, row in REGISTRY.items() if name != MUNIN},
     "qwen2.5:7b": 4_700_000_000,
 }
 PREFIXES = ("/opt/homebrew/bin/", "/usr/local/bin/")
@@ -117,14 +120,14 @@ def _valid(name: str) -> bool:
     )
 
 
-def _tags() -> dict[str, int]:
+def _rows() -> dict[str, dict]:
     with _api("GET", "tags") as response:
         try:
             rows = json.loads(response.read(4 * 1024**2))["models"]
             if not isinstance(rows, list):
                 raise TypeError
             return {
-                row["name"]: row["size"]
+                row["name"]: row
                 for row in rows
                 if _valid(row["name"])
                 and not row.get("remote_host")
@@ -136,11 +139,28 @@ def _tags() -> dict[str, int]:
             raise RuntimeError("Invalid model list from Ollama.") from exc
 
 
+def _tags() -> dict[str, int]:
+    return {name: row["size"] for name, row in _rows().items()}
+
+
+def _pressure() -> dict:
+    level = _probe("/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level")
+    swap = _probe("/usr/sbin/sysctl", "-n", "vm.swapusage")
+    used = re.search(r"used\s*=\s*(\d+(?:\.\d+)?)([KMGT])", swap)
+    return {
+        "pressure": int(level) if level.isdecimal() else None,
+        "swap_used": int(float(used[1]) * 1024 ** (" KMGT".index(used[2])))
+        if used
+        else None,
+    }
+
+
 def inventory() -> dict:
     host = _hardware()
     available = min(host["ram"], _available())
+    pressure = _pressure()
     try:
-        models = _tags()
+        models = _rows()
         running = True
     except RuntimeError:
         models, running = {}, False
@@ -148,20 +168,32 @@ def inventory() -> dict:
     def describe(name: str, size: int) -> dict:
         # Heuristic for a single 4k-context session. Leave additional OS headroom.
         required = (size * 5 + 3) // 4 + 2 * GIB
+        row = models.get(name, {})
+        details = row.get("details") or {}
         return {
+            "digest": row.get("digest"),
+            "architecture": details.get("family"),
+            "parameters": details.get("parameter_size"),
+            "quantization": details.get("quantization_level"),
             "name": name,
             "size": size,
             "required": required,
-            "safe": required + 2 * GIB <= available,
+            "safe": pressure["pressure"] in (None, 1)
+            and required + 2 * GIB <= available,
         }
 
     return {
         **host,
+        **pressure,
+        "disk_free": shutil.disk_usage(Path.home()).free,
+        "disk_used": sum(row["size"] for row in models.values()),
         "available": available,
         "installed": running or bool(_binary("ollama")),
         "running": running,
-        "models": [describe(name, size) for name, size in models.items()],
-        "catalog": [describe(n, models.get(n, s)) for n, s in CATALOG.items()],
+        "models": [describe(name, row["size"]) for name, row in models.items()],
+        "catalog": [
+            describe(n, models.get(n, {}).get("size", s)) for n, s in CATALOG.items()
+        ],
     }
 
 
@@ -297,13 +329,15 @@ def delete(name: str) -> None:
         pass
 
 
-def pull(name: str) -> Iterator[dict]:
-    if not _valid(name) or name not in CATALOG:
+def pull(name: str, *, verified_size: int | None = None) -> Iterator[dict]:
+    if not _valid(name) or (verified_size is None and name not in CATALOG):
         raise ValueError("Select a model from the local catalog.")
     host = inventory()
     if not host["running"]:
         raise RuntimeError("Start native Ollama first.")
-    if not next(row["safe"] for row in host["catalog"] if row["name"] == name):
+    if verified_size is not None and verified_size + GIB > host["disk_free"]:
+        raise RuntimeError("Insufficient disk headroom for this download.")
+    if verified_size is None and CATALOG[name] * 1.25 + 4 * GIB > host["available"]:
         raise RuntimeError("Insufficient available memory for this model.")
     with _api("POST", "pull", {"model": name, "stream": True}, timeout=120) as response:
         while line := response.readline(65537):

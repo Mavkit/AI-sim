@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { FlaskConical, Pause, Play, Plus, StepForward } from 'lucide-react'
+import Study, { type Studies } from './Study'
 import './runner.css'
 
 type Run = {
@@ -20,7 +21,12 @@ type Template = Limits & {
   storehouses: boolean
   fixed_population: boolean
 }
-type Trials = { readonly: boolean; runs: Run[]; templates?: Template[] }
+type Trials = {
+  studies?: Studies
+  readonly: boolean
+  runs: Run[]
+  templates?: Template[]
+}
 type Action = 'create' | 'start' | 'pause' | 'step'
 type Limits = {
   seed: number
@@ -53,6 +59,7 @@ export default function Runner({
   const [offline, setOffline] = useState(false)
   const [selected, setSelected] = useState('')
   const [pausing, setPausing] = useState<string>()
+  const [study, setStudy] = useState(false)
   const [editing, setEditing] = useState(false)
   const [scenario, setScenario] = useState('')
   const [pending, setPending] = useState<Action>()
@@ -107,10 +114,7 @@ export default function Runner({
   const run = runs.find((r) => r.id === selected) ?? running ?? runs[0]
   const locked = !trials || trials.readonly || !!pending
   const blocked = locked || offline || busy || !!running
-  async function send(
-    action: Action,
-    body: Record<string, string | number | boolean> = {},
-  ) {
+  async function send(action: Action, body: Record<string, unknown> = {}) {
     if (action === 'pause' ? locked : blocked) return
     setPending(action)
     setError('')
@@ -189,6 +193,7 @@ export default function Runner({
             aria-expanded={editing}
             disabled={editing ? !!pending : blocked}
             onClick={() => {
+              setStudy(false)
               setScenario('')
               setEditing(!editing)
               setError('')
@@ -283,7 +288,26 @@ export default function Runner({
       {run?.running && !trials?.readonly && (
         <small>Pausing takes effect after the current hour completes.</small>
       )}
-      {editing && !trials?.readonly && (
+      {editing && !trials?.readonly && trials?.studies?.['002'] && (
+        <>
+          <div className="study-presets">
+            <button aria-pressed={!study} onClick={() => setStudy(false)}>
+              Island trial
+            </button>
+            <button aria-pressed={study} onClick={() => setStudy(true)}>
+              International studies
+            </button>
+          </div>
+          {study && (
+            <Study
+              templates={trials.studies}
+              blocked={blocked}
+              create={(body) => void send('create', body)}
+            />
+          )}
+        </>
+      )}
+      {editing && !study && !trials?.readonly && (
         <form onSubmit={create}>
           {template && (
             <label className="scenario-picker">

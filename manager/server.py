@@ -16,8 +16,9 @@ from genesis.engine import advance
 from genesis.store import Store
 from genesis.world import Experiment, Record, island
 
-from . import native, trials
+from . import imports, native, trials
 from .benchmark import benchmark, recommend
+from .registry import MUNIN, REGISTRY
 
 ROOT = Path(__file__).resolve().parents[1]
 SETTINGS = ROOT / ".genesis" / "settings.json"
@@ -34,6 +35,10 @@ app.include_router(trials.router)
 class Command(Record):
     name: str = Field(default="", max_length=100)
     agent: str | None = None
+    agents: list[str] | None = Field(default=None, min_length=1, max_length=100)
+    disk_limit: int | None = Field(default=None, ge=1, le=100000)
+    digest: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
+    modelfile: str = Field(default="", max_length=16384)
 
 
 @app.middleware("http")
@@ -79,19 +84,30 @@ def save(data: dict) -> None:
 def status():
     host = native.inventory()
     data = settings()
-    choice = recommend(host["models"], data["benchmarks"])
-    if not host["models"]:
-        choice = recommend(host["catalog"], {})
+    choices = {
+        profile: recommend(host["models"], data["benchmarks"], profile)
+        for profile in ("balanced", "performance", "intelligence")
+    }
     return {
         **host,
         **data,
         "agents": AGENTS,
+        "recommended": choices["balanced"],
+        "recommendations": choices,
+        "registry": REGISTRY,
         "assignment_slots": ASSIGNMENT_SLOTS,
-        "recommended": choice,
         "job": job,
         "readonly": trials.READONLY,
         "active": trials.active,
     }
+
+
+@app.post("/api/preview")
+def preview(body: Command):
+    try:
+        return imports.preview(body.name, settings().get("disk_limit"))
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 def guard_models(config: Experiment):
@@ -100,6 +116,17 @@ def guard_models(config: Experiment):
     ):
         raise RuntimeError("The dashboard runs native local Ollama models only")
     names = {config.assignments.get(a, config.model) for a in island(config).agents}
+    if config.model_digests:
+        installed = {
+            row["name"]: row.get("digest") for row in native.inventory()["models"]
+        }
+        if any(
+            not installed.get(name) or installed[name] != config.model_digests.get(name)
+            for name in names
+        ):
+            raise RuntimeError("An assigned model is missing or its digest changed.")
+        # The study scheduler checks memory at each load, after evicting old models.
+        return
     for name in names:
         native.guard(name)
     host = native.inventory()
@@ -178,24 +205,53 @@ def work(action: str, command: Command):
             native.start()
         elif action == "run":
             result = run_hour(data)
-        elif action == "pull":
-            for progress in native.pull(name):
-                job = {**job, **progress}
-            data["benchmarks"].pop(name, None)
+        elif action == "verify":
+            if name != MUNIN or imports.installed_digest(name) != command.digest:
+                raise ValueError(
+                    "Select the exact installed Munin conversion to attest."
+                )
+            data["verified_munin_digest"] = command.digest
             save(data)
-        elif action == "delete":
-            native.delete(name)
+        elif action == "budget":
+            data["disk_limit"] = command.disk_limit
+            save(data)
+        elif action in ("pull", "import", "delete"):
+            if action == "pull":
+                verified = imports.preview(name, data.get("disk_limit"))
+                if command.digest != verified["digest"]:
+                    raise ValueError(
+                        "Review and approve this registry revision before downloading."
+                    )
+                for progress in native.pull(name, verified_size=verified["size"]):
+                    job = {**job, **progress}
+                if imports.installed_digest(name) != verified["digest"]:
+                    raise RuntimeError(
+                        "Installed manifest differs from the approved revision. Review before use."
+                    )
+            elif action == "import":
+                record = imports.create(name, command.modelfile, data.get("disk_limit"))
+                data.setdefault("imports", {})[name] = record
+            else:
+                native.delete(name)
+                if name == MUNIN:
+                    data.pop("verified_munin_digest", None)
+                data.get("imports", {}).pop(name, None)
             data["benchmarks"].pop(name, None)
             save(data)
         else:
             native.guard(name)
             if action == "benchmark":
-                data["benchmarks"][name] = benchmark(name)
-            elif command.agent:
-                if name == data["default_model"]:
-                    data["assignments"].pop(command.agent, None)
-                else:
-                    data["assignments"][command.agent] = name
+                digest = imports.installed_digest(name)
+                scores = benchmark(name)
+                if imports.installed_digest(name) != digest:
+                    raise RuntimeError("Model changed during the benchmark.")
+                data["benchmarks"][name] = {**scores, "digest": digest}
+            elif command.agent or command.agents:
+                for agent in command.agents or [command.agent]:
+                    if name == data["default_model"]:
+                        data["assignments"].pop(agent, None)
+                    else:
+                        data["assignments"][agent] = name
             else:
                 data.update(default_model=name, assignments={})
             save(data)
@@ -210,14 +266,29 @@ def work(action: str, command: Command):
 
 @app.post("/api/{action}")
 def command(
-    action: Literal["install", "start", "run", "pull", "delete", "benchmark", "assign"],
+    action: Literal[
+        "verify",
+        "budget",
+        "import",
+        "install",
+        "start",
+        "run",
+        "pull",
+        "delete",
+        "benchmark",
+        "assign",
+    ],
     body: Command,
     tasks: BackgroundTasks,
 ):
     global job
-    if body.agent is not None and body.agent not in ASSIGNMENT_SLOTS:
+    if body.agent is not None and body.agents is not None:
+        raise HTTPException(422, "Select either one agent or a group")
+    if (body.agent is not None and body.agent not in ASSIGNMENT_SLOTS) or set(
+        body.agents or []
+    ) - set(ASSIGNMENT_SLOTS):
         raise HTTPException(422, "Unknown agent")
-    if action in ("pull", "delete", "benchmark", "assign") and not body.name:
+    if action in ("import", "pull", "delete", "benchmark", "assign") and not body.name:
         raise HTTPException(422, "Select a model")
     if not lock.acquire(False):
         raise HTTPException(409, "Operation in progress")

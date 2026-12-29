@@ -31,8 +31,10 @@ class Recorded:
         return raw, usage
 
 
-def verify(db: Store, run_id: str, version: dict) -> dict:
-    spec, latest = db.load(run_id)
+def verify(
+    db: Store, run_id: str, version: dict, *, through: int | None = None
+) -> dict:
+    spec, latest = db.load(run_id, through) if through is not None else db.load(run_id)
     if spec["version"] != version:
         raise ValueError("Replay requires the original runtime")
     config = Experiment.model_validate(spec["experiment"])

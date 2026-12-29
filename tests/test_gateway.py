@@ -98,3 +98,23 @@ def test_network_failures_bounded(serve, error, attempts):
         Ollama("local", 3).decide({}, {})
     assert exc.value.attempts == attempts
     assert "private" not in str(exc.value)
+
+
+def test_stream_telemetry_does_not_capture_thinking(serve):
+    parts = [
+        {"done": False, "message": {"thinking": "private", "content": ""}},
+        {"done": False, "message": {"content": "{ "}},
+        {"done": True, "message": {"content": "}"}, "load_duration": 1230000},
+    ]
+    serve(
+        lambda request: httpx.Response(
+            200, content="".join(json.dumps(part) + "\n" for part in parts)
+        )
+    )
+    raw, usage = Ollama("local", 2, stream=True).decide({}, {})
+    assert raw == "{ }"
+    assert usage["ttft_ms"] >= 0 and usage["load_ms"] == 1.23
+    assert "private" not in str(usage)
+    parts.pop()
+    with pytest.raises(GatewayError):
+        Ollama("local", 2, stream=True).decide({}, {})

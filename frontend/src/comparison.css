@@ -1,0 +1,104 @@
+.comparison {
+  padding: 16px;
+  margin: 16px 0;
+  background: #101923;
+}
+.comparison .row,
+.comparison details {
+  margin-top: 16px;
+}
+.comparison summary,
+.comparison a {
+  cursor: pointer;
+  color: var(--mint);
+  font-size: 14px;
+}
+.comparison a {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.cmp-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(116px, 1fr));
+  gap: 12px;
+  align-items: end;
+  margin-bottom: 14px;
+}
+.cmp-controls label {
+  min-width: 0;
+}
+.cmp-controls input,
+.cmp-controls select,
+.checkpoint input {
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  border-radius: 8px;
+  padding: 10px;
+  border: 1px solid #354456;
+  background: #0c1016;
+  margin-top: 6px;
+}
+.cmp-scroll {
+  overflow: auto;
+  margin: 12px 0;
+}
+.cmp-scroll table {
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  border-collapse: collapse;
+  width: 100%;
+  text-align: right;
+}
+.cmp-scroll caption {
+  text-align: left;
+  font-size: 13px;
+  color: var(--muted);
+}
+.cmp-scroll th,
+.cmp-scroll td {
+  padding: 10px;
+  min-width: 92px;
+  border-bottom: 1px solid var(--edge);
+}
+.cmp-scroll th {
+  color: #c9d6e5;
+  font-weight: 550;
+}
+.cmp-scroll th:first-child {
+  text-align: left;
+  position: sticky;
+  left: 0;
+  background: #101923;
+  min-width: 126px;
+  max-width: 192px;
+}
+.cmp-scroll td span {
+  display: block;
+  margin: 5px 0 0 auto;
+  height: 3px;
+  border-radius: 2px;
+}
+.ins-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 8px;
+}
+.ins-legend span:before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  background: var(--swatch);
+  border-radius: 50%;
+  margin-right: 6px;
+}
+.checkpoint label {
+  flex: 1;
+  margin: 0;
+}
+.checkpoint {
+  margin-top: 14px;
+}

@@ -156,3 +156,89 @@ def view(agent: Agent, peers: list[str], tick: int) -> dict:
         },
         "offers": pending,
     }
+
+
+Pact = Literal[
+    "romance",
+    "marriage",
+    "family",
+    "alliance",
+    "truce",
+    "tradition",
+    "belief",
+    "currency",
+]
+PACT_ACTIONS = {"invite", "agree", "refuse", "leave_pact"}
+
+
+class Invitation(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+    pact: Pact
+    terms: str = Field(min_length=1, max_length=40)
+    tick: int = Field(ge=0)
+
+
+def pact_view(agent: Agent, peers: list[str], tick: int) -> dict:
+    return {
+        "rules": "Invite an adult to a pact with title describing terms. Agree or refuse by sender. Either can leave. Currency names a barter standard only.",
+        "invitations": {
+            key: agent.invitations[key].model_dump()
+            for key in peers
+            if key in agent.invitations
+            and tick - agent.invitations[key].tick < OFFER_HOURS
+        },
+        "active": {key: dict(terms) for key, terms in agent.pacts.items()},
+    }
+
+
+def pact_action(world: World, actor: str, p: Proposal) -> str:
+    target = p.target
+    assert target is not None
+    agent = world.agents[actor]
+    peer = world.agents.get(target)
+    if not world.voluntary_pacts:
+        return "disabled"
+    if not peer or peer is agent or min(agent.age, peer.age) < 18:
+        return "invalid_recipient"
+    if p.action == "leave_pact":
+        if p.pact not in agent.pacts.get(target, {}):
+            return "no_pact"
+        for person, key in ((agent, target), (peer, actor)):
+            del person.pacts[key][p.pact]
+            if not person.pacts[key]:
+                del person.pacts[key]
+    elif peer.location != agent.location:
+        return "invalid_recipient"
+    elif p.action == "invite":
+        assert p.pact and p.title
+        prior = peer.invitations.get(actor)
+        if prior and world.tick - prior.tick < OFFER_HOURS:
+            return "invitation_pending"
+        if p.pact in agent.pacts.get(target, {}):
+            return "already_agreed"
+        peer.invitations[actor] = Invitation(
+            pact=p.pact, terms=p.title, tick=world.tick
+        )
+    else:
+        invite = agent.invitations.get(target)
+        if not invite or not 0 < world.tick - invite.tick < OFFER_HOURS:
+            return "no_invitation"
+        if p.action == "agree":
+            if invite.pact in agent.pacts.get(target, {}):
+                return "already_agreed"
+            agent.pacts.setdefault(target, {})[invite.pact] = invite.terms
+            peer.pacts.setdefault(actor, {})[invite.pact] = invite.terms
+            reverse = peer.invitations.get(actor)
+            if reverse and reverse.pact == invite.pact:
+                del peer.invitations[actor]
+        del agent.invitations[target]
+    peer.remember(
+        {
+            "hour": world.tick,
+            "action": p.action,
+            "from": actor,
+            "pact": p.pact or invite.pact,
+            "location": peer.location,
+        }
+    )
+    return "accepted"

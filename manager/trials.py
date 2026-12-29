@@ -2,8 +2,10 @@
 
 import asyncio
 import os
+from math import ceil
 from pathlib import Path
 from threading import Event, Lock
+from time import time
 from typing import Literal, get_args
 from uuid import UUID
 
@@ -24,9 +26,12 @@ from genesis.gateway import OPTIONS
 from genesis.store import Store
 from genesis.world import Experiment, Record, Short, StockChange, World, island
 
+from . import research, studies
+
 DSN = "postgresql://genesis:genesis@127.0.0.1:55432/genesis"
 READONLY = os.getenv("GENESIS_READ_ONLY") == "1"
 router = APIRouter()
+router.include_router(research.router)
 gate = Lock()
 pause = Event()
 active: str | None = None
@@ -79,10 +84,10 @@ def runs():
 
 
 @router.get("/api/runs/{uid}")
-def inspect_run(uid: UUID):
+def inspect_run(uid: UUID, tick: int | None = None):
     try:
         with Store(DSN, readonly=True) as db:
-            return db.inspection(str(uid))
+            return db.inspection(str(uid), tick)
     except KeyError as exc:
         raise HTTPException(404, "Run unavailable") from exc
 
@@ -93,12 +98,14 @@ def trials():
     for r in recent():
         if r["version"] != VERSION:
             continue
+        size = r["population"] if r.get("study") else 1
         finished = (
             r["tick"] >= r["duration_hours"]
-            or r["decisions"] >= r["max_decisions"]
+            or r["decisions"] + size > r["max_decisions"]
             or (
                 r["max_tokens"] is not None
-                and r["tokens"] + OPTIONS["num_ctx"] > r["max_tokens"]
+                and r["tokens"] + size * (r.get("context_limit") or OPTIONS["num_ctx"])
+                > r["max_tokens"]
             )
         )
         records.append(
@@ -128,16 +135,96 @@ def trials():
         }
         for key, spec in TEMPLATES.items()
     ]
-    return {"readonly": READONLY, "runs": records, "templates": templates}
+    return {
+        "readonly": READONLY,
+        "runs": records,
+        "studies": studies.TEMPLATES,
+        "templates": templates,
+    }
+
+
+def timed_arms(body, base):
+    arms = studies.compile_study(body, base)
+    result = []
+    try:
+        with Store(DSN, readonly=True) as db:
+            for config, baseline in arms:
+                samples = db.study_timings(config, VERSION)
+                seconds = baseline
+                if len(samples) >= max(5, config.population):
+                    rounds = ceil(config.duration_hours / config.decision_interval)
+                    seconds = ceil(
+                        sum(samples)
+                        * rounds
+                        * config.population
+                        / (1000 * len(samples))
+                    )
+                result.append(
+                    (
+                        config,
+                        seconds,
+                        len(samples)
+                        if len(samples) >= max(5, config.population)
+                        else 0,
+                    )
+                )
+    except (psycopg.OperationalError, psycopg.errors.UndefinedTable):
+        return [(config, baseline, 0) for config, baseline in arms]
+    return result
+
+
+@router.post("/api/trials/preview")
+def preview(body: studies.Study):
+    from .server import BASE
+
+    try:
+        return [
+            {
+                "name": config.name,
+                "seconds": estimate,
+                "timing_samples": samples,
+                "assignments": config.assignments,
+                "versions": config.model_digests,
+            }
+            for config, estimate, samples in timed_arms(body, BASE)
+        ]
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.post("/api/trials")
-def create(body: Trial):
-    from .server import settings, start_db
+def create(body: Trial | studies.Study):
+    from .server import BASE, settings, start_db
 
     if not gate.acquire(False):
         raise HTTPException(409, "Another job is active")
     try:
+        if isinstance(body, studies.Study):
+            try:
+                arms = timed_arms(body, BASE)
+            except (ValueError, RuntimeError) as exc:
+                raise HTTPException(422, str(exc)) from exc
+            scores = settings().get("benchmarks", {})
+            start_db()
+            with Store(DSN) as db, db.transaction():
+                ids = [
+                    db.create(
+                        {
+                            "version": VERSION,
+                            "experiment": config.model_dump(),
+                            "estimated_seconds": seconds,
+                            "timing_samples": samples,
+                            "benchmarks": {
+                                k: scores[k]
+                                for k in config.model_digests
+                                if k in scores
+                            },
+                        },
+                        island(config).model_dump(),
+                    )
+                    for config, seconds, samples in arms
+                ]
+            return {"id": ids[0], "ids": ids}
         base = TEMPLATES[body.template]
         if body.template != "island" and body.population != base.population:
             raise HTTPException(422, "This scenario has a fixed population")
@@ -176,11 +263,39 @@ def create(body: Trial):
 def execute(run: str, config: Experiment, world: World, step: bool):
     global active
     try:
-        models = LocalModels(config)
+        models = (
+            LocalModels(config, run_id=run) if config.study else LocalModels(config)
+        )
         with Store(DSN) as db:
             while not pause.is_set() and not exhausted(world, config):
+                if config.deadline and time() >= config.deadline:
+                    errors[run] = (
+                        "Real-world deadline reached. Last completed hour preserved."
+                    )
+                    break
                 world, events = advance(world, config, models)
+                if config.study and any(
+                    event["outcome"] == "provider_error" for event in events
+                ):
+                    errors[run] = (
+                        "Incomplete round. Check assigned models and memory, then resume."
+                    )
+                    break
                 db.commit(run, world.tick, world.model_dump(), events)
+                if config.study:
+                    models.committed(world.tick, exhausted(world, config))
+                    if config.observer_model:
+                        try:
+                            research.scheduled(
+                                run,
+                                world.tick,
+                                config.observer_model,
+                                exhausted(world, config),
+                                digest=config.model_digests[config.observer_model],
+                                memory_limit_gib=config.memory_limit_gib,
+                            )
+                        except RuntimeError as exc:
+                            errors[run] = str(exc)
                 if provider_failed(events):
                     errors[run] = (
                         "Inference unavailable. Check Ollama and the assigned models."
@@ -188,7 +303,9 @@ def execute(run: str, config: Experiment, world: World, step: bool):
                     break
                 if step:
                     break
-    except (ValueError, RuntimeError, psycopg.Error) as exc:
+    except RuntimeError as exc:
+        errors[run] = f"Stopped at last committed checkpoint. {exc}"
+    except (ValueError, OSError, psycopg.Error) as exc:
         errors[run] = f"Stopped at last committed checkpoint ({type(exc).__name__})."
     finally:
         active = None
@@ -220,6 +337,15 @@ def control(
         world = World.model_validate(state)
         if exhausted(world, config):
             raise HTTPException(409, "Trial finished")
+        if config.deadline and time() >= config.deadline:
+            raise HTTPException(409, "Real-world deadline reached")
+        if config.study:
+            digests, _ = studies.qualify(set(config.model_digests))
+            if digests != config.model_digests:
+                raise HTTPException(
+                    409,
+                    "Model version changed. Restore the pinned model before resuming.",
+                )
         guard_models(config)
         errors.pop(run, None)
         pause.clear()

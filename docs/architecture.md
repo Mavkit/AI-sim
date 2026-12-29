@@ -23,3 +23,11 @@ Version 2 checkpoints persist [private, ranked memory](memory.md), plans, indivi
 Use the same model call for periodic reflection to keep cost bounded. Request a short lesson and allow goal revision. Treat the result as a private interpretation, never a verified fact. Accept changes only with a successful action. Cap reflections at six. Each rejected attempt adds 15 simulated frustration points and each success removes five within 0–100, influencing episode salience. No implications about subjective experience.
 
 Version 1 runs remain exportable. Resume requires matching prompt, options and engine. To continue a historical experiment under its original rules use its originating revision.
+
+## ADR 006 · Matched local studies
+
+Use the existing experiment JSON, checkpoint transaction, event schema and replay engine. The study identifier versions the cohort protocol separately from legacy Island behavior. Use the same immutable settings for all model groups. Store manifest digests and preflight benchmark evidence with the run. Keep model metadata and the hypothesis outside world perception.
+
+Prepare each adult's observation before settling the round. The local adapter groups requests and returns responses in the original actor order. Apply actions through the normal engine in the seeded permutation, checking physical conditions again after each settlement. A provider failure leaves the whole round uncommitted. A model's invalid action is a recorded outcome. This distinction avoids giving faster groups extra turns during retries. Reserve enough tokens for a full round before starting. Retain the existing sequential path for ordinary trials.
+
+A local journal stores pending replies, separate from committed research history. Each study arm is an independent run in PostgreSQL. Create the set atomically and retain manual control over which arm runs next. The optional observer consumes committed aggregate measurements after inference releases the study model. Its output is a separate local artifact with no transition into agent memory.

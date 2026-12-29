@@ -41,8 +41,15 @@ test('checks model fit, confirms a local download and starts a run', async ({
     expect(req.headers()['x-genesis']).toBe('1')
     expect(req.method()).toBe('POST')
     commands.push(path)
+    if (path === '/api/preview')
+      return route.fulfill({
+        json: { size: model.size, digest: '1'.repeat(64) },
+      })
     if (path === '/api/pull') {
-      expect(req.postDataJSON()).toEqual({ name: model.name })
+      expect(req.postDataJSON()).toEqual({
+        name: model.name,
+        digest: '1'.repeat(64),
+      })
       state.models = [model]
     }
     if (path === '/api/run')
@@ -68,7 +75,7 @@ test('checks model fit, confirms a local download and starts a run', async ({
   await run.click()
   await expect(page.getByRole('status')).toHaveText('Running the Island')
   await expect(run).toBeDisabled()
-  expect(commands).toEqual(['/api/pull', '/api/run'])
+  expect(commands).toEqual(['/api/preview', '/api/pull', '/api/run'])
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 800 })
     expect(

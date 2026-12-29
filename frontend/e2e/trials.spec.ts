@@ -91,3 +91,76 @@ test('creates, starts, pauses and inspects an Island trial', async ({
   await search.fill('forest')
   await expect(page.getByText('Fresh water nearby')).toHaveCount(0)
 })
+
+test('reviews an international study before creating paused worlds', async ({
+  page,
+}) => {
+  const groups = {
+    'llama3.2:1b': 4,
+    'qwen3:8b': 4,
+    'ministral-3:8b': 4,
+    'munin-ministral3:8b': 4,
+    'gpt-oss:20b': 4,
+  }
+  let created = false
+  await page.route('**/api/**', async (route) => {
+    const req = route.request()
+    const path = new URL(req.url()).pathname
+    if (path === '/api/status')
+      return route.fulfill({
+        json: {
+          installed: true,
+          running: true,
+          ram: 2 ** 35,
+          available: 2 ** 34,
+          models: [],
+          agents: [],
+          catalog: [],
+          benchmarks: {},
+          assignments: {},
+        },
+      })
+    if (req.method() === 'GET')
+      return route.fulfill({
+        json: {
+          readonly: false,
+          studies: {
+            '002': ['The Intelligence Gap · International Edition', groups],
+          },
+          runs: created
+            ? [{ id: 'demo', name: 'International', tick: 0, decisions: 0 }]
+            : [],
+        },
+      })
+    expect(req.postDataJSON().groups).toEqual(groups)
+    if (path.endsWith('/preview'))
+      return route.fulfill({
+        json: [
+          {
+            name: 'International',
+            seconds: 360,
+            assignments: { a001: 'qwen3:8b' },
+            versions: { 'qwen3:8b': 'digest' },
+          },
+        ],
+      })
+    created = true
+    return route.fulfill({ json: { id: 'demo' } })
+  })
+  await page.goto('/')
+  const click = (name: string) =>
+    page.getByRole('button', { name, exact: true }).click()
+  await click('New trial')
+  await click('International studies')
+  await expect(page.getByText('20 adults per world')).toBeVisible()
+  await click('Check models and estimate')
+  await expect(page.getByText(/~6 min/)).toBeVisible()
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width)
+  }
+  await click('Create paused study')
+  await expect(page.getByText('Paused', { exact: true })).toBeVisible()
+})

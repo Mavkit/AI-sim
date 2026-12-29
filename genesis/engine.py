@@ -2,12 +2,12 @@
 
 import json
 from random import Random
-from typing import Literal, Protocol, Self
+from typing import Literal, Protocol, Self, get_args
 
 from pydantic import Field, ValidationError, model_validator
 
 from . import commons, enterprise, governance, market, social
-from .gateway import OPTIONS, GatewayError
+from .gateway import GatewayError
 from .world import Experiment, Record, Resource, World, perceive
 
 
@@ -17,6 +17,10 @@ class Provider(Protocol):
 
 class Proposal(Record):
     action: Literal[
+        "invite",
+        "agree",
+        "refuse",
+        "leave_pact",
         "move",
         "rest",
         "consume",
@@ -52,6 +56,7 @@ class Proposal(Record):
         "work",
         "cancel",
     ]
+    pact: social.Pact | None = None
     organization: str | None = Field(default=None, pattern=r"^a[0-9]{3}$")
     kind: Literal["club", "enterprise", "council"] | None = None
     title: str | None = Field(default=None, min_length=1, max_length=40)
@@ -73,6 +78,10 @@ class Proposal(Record):
     @model_validator(mode="after")
     def arguments(self) -> Self:
         expected = {
+            "invite": {"target", "pact", "title"},
+            "agree": {"target"},
+            "refuse": {"target"},
+            "leave_pact": {"target", "pact"},
             "move": {"target"},
             "rest": set(),
             "vend": {"organization", "resource", "requested"},
@@ -194,6 +203,8 @@ def apply(world: World, actor: str, p: Proposal, *, audit: dict | None = None) -
         return governance.apply(world, actor, p) if world.institutions else "disabled"
     elif p.action in COMMONS:
         return commons.apply(world, actor, p) if world.storehouses else "disabled"
+    elif p.action in social.PACT_ACTIONS:
+        return social.pact_action(world, actor, p)
     elif p.action in SOCIAL:
         return social.interact(world, actor, p)
     return "accepted"
@@ -234,6 +245,19 @@ def available(context: dict) -> dict:
                 choices[operation] = {}
     variants = []
     alternatives = list(choices.items())
+    if pacts := context.get("pacts"):
+        alternatives.append(
+            (
+                "invite",
+                {"target": peers, "pact": list(get_args(social.Pact)), "title": None},
+            )
+        )
+        for operation in ("agree", "refuse"):
+            alternatives.append((operation, {"target": list(pacts["invitations"])}))
+        for other, agreements in pacts["active"].items():
+            alternatives.append(
+                ("leave_pact", {"target": [other], "pact": list(agreements)})
+            )
     if "organizations" in context:
         alternatives.extend(governance.choices(context))
         alternatives.extend(market.choices(context))
@@ -283,24 +307,43 @@ def token_reserve(config: Experiment) -> int:
         from .providers import MAX_INPUT, MAX_OUTPUT
 
         return MAX_INPUT + MAX_OUTPUT
-    return OPTIONS["num_ctx"]
+    return config.context_limit
 
 
 def exhausted(world: World, config: Experiment) -> bool:
     return (
         world.budget_blocked
         or world.tick >= config.duration_hours
-        or world.decisions >= config.max_decisions
+        or world.decisions + (config.population if config.study else 1)
+        > config.max_decisions
         or config.max_tokens is not None
-        and world.tokens + token_reserve(config) > config.max_tokens
+        and world.tokens
+        + token_reserve(config) * (config.population if config.study else 1)
+        > config.max_tokens
     )
 
 
-def take_turn(world: World, config: Experiment, actor: str, provider: Provider) -> dict:
+def prepare_turn(world: World, config: Experiment, actor: str) -> dict:
     agent = world.agents[actor]
     site = world.sites[agent.location]
     agent.memory.observe(world.tick, agent.location, site.stock, site.routes)
     context = perceive(world, actor, config.recall_limit)
+    if config.study:
+        context["survival"] = (
+            "Find water at the spring, food in the fields and wood in the forest. Travel only by listed routes."
+        )
+        context["self"]["preferences"] = Random(
+            f"preferences:{config.seed}:{actor}"
+        ).sample(
+            [
+                "working together",
+                "quiet work",
+                "exploring",
+                "planning ahead",
+                "sharing meals",
+            ],
+            2,
+        )
     agent.turns += 1
     context["reflect"] = agent.turns % config.reflection_interval == 0
     context["priority"] = {
@@ -316,13 +359,28 @@ def take_turn(world: World, config: Experiment, actor: str, provider: Provider) 
         and recent[0]["action"] == recent[1].get("action")
     ):
         context["reconsider"] = recent[0]["action"]
+    return context
+
+
+def take_turn(
+    world: World,
+    config: Experiment,
+    actor: str,
+    provider: Provider,
+    prepared: dict | None = None,
+    result: tuple[str, dict] | GatewayError | None = None,
+) -> dict:
+    agent = world.agents[actor]
+    context = prepared if prepared is not None else prepare_turn(world, config, actor)
     event = {
         "tick": world.tick,
         "actor": actor,
         "location": agent.location,
         "proposal": None,
         "source": "model",
-        "trigger": "interaction" if agent.notified else "scheduled",
+        "trigger": "interaction"
+        if agent.notified and not config.study
+        else "scheduled",
     }
     routine = agent.routine
     agent.routine = None
@@ -330,6 +388,7 @@ def take_turn(world: World, config: Experiment, actor: str, provider: Provider) 
     try:
         if (
             routine
+            and prepared is None
             and event["trigger"] == "scheduled"
             and not context["reflect"]
             and max(agent.needs.values()) < 80
@@ -343,7 +402,13 @@ def take_turn(world: World, config: Experiment, actor: str, provider: Provider) 
                 summary="Repeat previous gathering plan",
             )
         else:
-            raw, event["usage"] = provider.decide(context, available(context))
+            if isinstance(result, GatewayError):
+                raise result
+            raw, event["usage"] = (
+                result
+                if result is not None
+                else provider.decide(context, available(context))
+            )
             if config.record_responses:
                 event["response_json"] = json.dumps(raw)
             proposal = Proposal.model_validate_json(raw)
@@ -362,6 +427,13 @@ def take_turn(world: World, config: Experiment, actor: str, provider: Provider) 
             o["id"] for o in context.get("organizations", [])
         }:
             event["outcome"] = "unknown_organization"
+        elif proposal.action == "invite" and proposal.target not in context["peers"]:
+            event["outcome"] = "invalid_recipient"
+        elif proposal.action in {
+            "agree",
+            "refuse",
+        } and proposal.target not in context.get("pacts", {}).get("invitations", {}):
+            event["outcome"] = "no_invitation"
         elif peer and peer not in context["peers"]:
             event["outcome"] = "invalid_recipient"
         elif (
@@ -392,6 +464,8 @@ def take_turn(world: World, config: Experiment, actor: str, provider: Provider) 
                 issuer = proposal.target or actor
                 contract = world.contracts.get(issuer)
                 event["contract_before"] = contract.model_dump() if contract else None
+            if proposal.action in {"agree", "refuse"}:
+                event["invitation"] = context["pacts"]["invitations"][proposal.target]
             event["outcome"] = apply(world, actor, proposal, audit=event)
             if "contract_before" in event:
                 updated_contract = world.contracts.get(issuer)
@@ -448,7 +522,7 @@ def take_turn(world: World, config: Experiment, actor: str, provider: Provider) 
     usage = event["usage"]
     world.cost_micros += usage.get("cost_micros", 0)
     counts = [usage.get(k) for k in ("input_tokens", "output_tokens")]
-    charged = sum(counts) if None not in counts else OPTIONS["num_ctx"]
+    charged = sum(counts) if None not in counts else config.context_limit
     if "cost_micros" in usage and None in counts:
         charged = token_reserve(config) if usage.get("attempts") else 0
     event["budget_tokens"] = charged
@@ -528,9 +602,29 @@ def advance(
     for key, agent in sorted(world.agents.items()):
         for item, rate in (("food", 4), ("water", 6)):
             agent.needs[item] = min(100, agent.needs[item] + rate)
-        if scheduled or (config.react_to_messages and agent.notified):
+        if scheduled or (
+            not config.study and config.react_to_messages and agent.notified
+        ):
             order.append(key)
     Random(f"{config.seed}:{world.tick}").shuffle(order)
+    if config.study and order:
+        # Freeze all private observations before allowing any action to settle.
+        contexts = [prepare_turn(world, config, actor) for actor in order]
+        requests = [(context, available(context)) for context in contexts]
+        batch = getattr(provider, "decide_many", None)
+        if batch:
+            answers = batch(requests)
+        else:
+            answers = []
+            for context, schema in requests:
+                try:
+                    answers.append(provider.decide(context, schema))
+                except GatewayError as exc:
+                    answers.append(exc)
+        for actor, context, answer in zip(order, contexts, answers, strict=True):
+            world.decisions += 1
+            events.append(take_turn(world, config, actor, provider, context, answer))
+        return world, events
     for actor in order:
         if (
             world.budget_blocked

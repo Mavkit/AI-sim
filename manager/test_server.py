@@ -17,7 +17,9 @@ def client(monkeypatch, tmp_path):
         "inventory",
         lambda: {
             "running": True,
-            "models": [{"name": "small", "required": 1, "safe": True}],
+            "models": [
+                {"name": "small", "digest": "a" * 64, "required": 1, "safe": True}
+            ],
             "available": 16 * 1024**3,
         },
     )
@@ -71,9 +73,14 @@ def test_serial_operations(client, monkeypatch):
     with server.lock:
         assert client.post("/api/install", json={}).status_code == 409
     monkeypatch.setattr(
-        server.native, "pull", lambda name: iter([{"completed": 30, "total": 30}])
+        server.native,
+        "pull",
+        lambda name, verified_size: iter([{"completed": 30, "total": 30}]),
     )
-    client.post("/api/pull", json={"name": "small"})
+    monkeypatch.setattr(
+        server.imports, "preview", lambda *_: {"size": 30, "digest": "a" * 64}
+    )
+    client.post("/api/pull", json={"name": "small", "digest": "a" * 64})
     assert server.job["completed"] == 30 and not server.job["busy"]
     monkeypatch.setattr(
         server,
@@ -103,6 +110,36 @@ def test_manager_run(client, monkeypatch):
         run = server.job["status"].split()[1]
         assert db.load(run)[0]["experiment"]["model"] == "small"
         assert all(event["usage"]["model"] == "small" for event in db.events(run))
+
+
+def test_group_assignment_and_budget(client):
+    client.post("/api/budget", json={"disk_limit": 30})
+    client.post("/api/assign", json={"name": "small", "agents": ["a001", "a002"]})
+    assert server.settings()["assignments"] == {"a001": "small", "a002": "small"}
+    assert server.settings()["disk_limit"] == 30
+    assert (
+        client.post("/api/assign", json={"name": "small", "agents": []}).status_code
+        == 422
+    )
+
+
+def test_unconfirmed_revision(client, monkeypatch):
+    pull = Mock(side_effect=AssertionError)
+    monkeypatch.setattr(server.native, "pull", pull)
+    monkeypatch.setattr(
+        server.imports, "preview", lambda *_: {"size": 30, "digest": "b" * 64}
+    )
+    client.post("/api/pull", json={"name": "new:1", "digest": "a" * 64})
+    pull.assert_not_called()
+    assert "approve" in server.job["error"]
+
+
+def test_attest_installed_conversion(client, monkeypatch):
+    monkeypatch.setattr(server.imports, "installed_digest", lambda name: "b" * 64)
+    client.post("/api/verify", json={"name": server.MUNIN, "digest": "a" * 64})
+    assert "verified_munin_digest" not in server.settings()
+    client.post("/api/verify", json={"name": server.MUNIN, "digest": "b" * 64})
+    assert server.settings()["verified_munin_digest"] == "b" * 64
 
 
 def test_large_population_override(client, monkeypatch):

@@ -1,0 +1,21 @@
+{
+  "name": "Capability check · Voluntary barter",
+  "hypothesis": "Can two neighbors with complementary supplies agree on an exchange?",
+  "population": 2,
+  "seed": 41,
+  "duration_hours": 3,
+  "model": "qwen3:8b",
+  "decision_interval": 1,
+  "max_decisions": 6,
+  "record_responses": true,
+  "timeout_seconds": 60,
+  "sites": {"harbor": {"routes": [], "stock": {}}},
+  "endowments": {
+    "a001": {"food": 3, "water": 0, "wood": 0},
+    "a002": {"food": 0, "water": 3, "wood": 0}
+  },
+  "profiles": {
+    "a001": {"goal": "Obtain a balanced supply through fair trade. You have food to exchange for water."},
+    "a002": {"goal": "Trade spare water for food. Favor a fair offer from a neighbor if available."}
+  }
+}

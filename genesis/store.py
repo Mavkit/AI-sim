@@ -66,6 +66,10 @@ class Store:
                         (path.name,),
                     )
 
+    def transaction(self):
+        """Commit a matched set of independent runs together."""
+        return self._db.transaction()
+
     def create(self, config: dict, state: dict) -> str:
         run = uuid4()
         with self._db.transaction():
@@ -82,12 +86,12 @@ class Store:
             (run, tick, Jsonb(state)),
         )
 
-    def load(self, run_id: str) -> tuple[dict, dict]:
+    def load(self, run_id: str, tick: int | None = None) -> tuple[dict, dict]:
         result = self._db.execute(
             """SELECT r.config, c.state FROM genesis_runs r
-               JOIN genesis_checkpoints c ON c.run_id = r.id AND c.tick = r.latest_tick
+               JOIN genesis_checkpoints c ON c.run_id = r.id AND c.tick = COALESCE(%s::bigint, r.latest_tick)
                WHERE r.id = %s""",
-            (UUID(run_id),),
+            (tick, UUID(run_id)),
         ).fetchone()
         if result is None:
             raise KeyError(run_id)
@@ -136,7 +140,9 @@ class Store:
                     ((run, tick, i, Jsonb(event)) for i, event in enumerate(events)),
                 )
 
-    def events(self, run_id: str) -> Iterator[dict]:
+    def events(
+        self, run_id: str, *, after: int = 0, through: int = 2**63 - 1
+    ) -> Iterator[dict]:
         run = UUID(run_id)
         with self._db.transaction(), self._db.cursor(name="genesis_export") as cursor:
             if not self._db.execute(
@@ -144,11 +150,57 @@ class Store:
             ).fetchone():
                 raise KeyError(run_id)
             cursor.execute(
-                "SELECT payload FROM genesis_events WHERE run_id = %s ORDER BY tick, ordinal",
-                (run,),
+                """SELECT payload FROM genesis_events WHERE run_id = %s AND tick > %s
+                   AND tick <= %s ORDER BY tick, ordinal""",
+                (run, after, through),
             )
             for (event,) in cursor:
                 yield event
+
+    def study_timings(self, config: Experiment, version: dict) -> list[int]:
+        """Bound timing samples to recent matched local worlds. Skip copied branch prefixes."""
+        from collections import Counter
+
+        fields = (
+            "study",
+            "language",
+            "context_limit",
+            "concurrency",
+            "reasoning",
+            "keep_alive_seconds",
+            "model_digests",
+            "decision_interval",
+            "population",
+            "observer_model",
+        )
+        match = config.model_dump(include=set(fields))
+        candidates = self._db.execute(
+            """
+            SELECT id,config->'experiment'->'assignments'
+              FROM genesis_runs
+             WHERE config->'experiment' @> %s AND config->'version'=%s
+               AND NOT config ? 'parent' AND latest_tick>0
+             ORDER BY created_at DESC LIMIT 10
+        """,
+            (Jsonb(match), Jsonb(version)),
+        ).fetchall()
+        distribution = Counter(config.assignments.values())
+        samples = []
+        for run, assignments in candidates:
+            if not assignments or Counter(assignments.values()) != distribution:
+                continue
+            rows = self._db.execute(
+                """
+                SELECT payload->'usage'->'latency_ms'
+                  FROM genesis_events WHERE run_id=%s AND payload->>'source'='model'
+                 ORDER BY tick DESC,ordinal DESC LIMIT 500
+            """,
+                (run,),
+            )
+            samples.extend(ms for (ms,) in rows if type(ms) is int and ms > 0)
+            if len(samples) >= 500:
+                break
+        return samples[:500]
 
     def recent(self) -> list[dict]:
         rows = self._db.execute("""
@@ -160,7 +212,9 @@ class Store:
                    ) THEN ' · no model timing data' ELSE '' END,
                    r.config->'version',c.state->'decisions',c.state->'tokens',
                    r.config->'experiment'->'duration_hours',r.config->'experiment'->'max_decisions',
-                   r.config->'experiment'->'max_tokens'
+                   r.config->'experiment'->'max_tokens',r.config->'experiment'->'study',
+                   r.config->'experiment'->'context_limit',r.config->'experiment'->'population',
+                   r.config->'experiment'->'deadline'
             FROM genesis_runs r JOIN genesis_checkpoints c
               ON r.id=c.run_id AND r.latest_tick=c.tick
             WHERE r.config ? 'experiment' AND c.state ? 'agents'
@@ -178,6 +232,10 @@ class Store:
                         "duration_hours",
                         "max_decisions",
                         "max_tokens",
+                        "study",
+                        "context_limit",
+                        "population",
+                        "deadline",
                     ),
                     row,
                     strict=True,
@@ -186,8 +244,17 @@ class Store:
             for row in rows
         ]
 
-    def inspection(self, run_id: str) -> dict:
-        config, state = self.load(run_id)
+    def elapsed(self, run_id: str, start: int, end: int) -> float:
+        """Wall time between checkpoints, including pauses and branch delays."""
+        row = self._db.execute(
+            """SELECT EXTRACT(epoch FROM max(recorded_at)-min(recorded_at))
+               FROM genesis_checkpoints WHERE run_id=%s AND tick IN (%s,%s)""",
+            (UUID(run_id), start, end),
+        ).fetchone()
+        return float(row[0])
+
+    def inspection(self, run_id: str, tick: int | None = None) -> dict:
+        config, state = self.load(run_id, tick)
         if "experiment" not in config or "agents" not in state:
             raise KeyError(run_id)
         rows = self._db.execute(
@@ -195,7 +262,16 @@ class Store:
             WHERE run_id=%s AND tick<=%s ORDER BY tick DESC, ordinal DESC LIMIT 500""",
             (UUID(run_id), state["tick"]),
         )
-        return {"state": state, "events": list(reversed([row[0] for row in rows]))}
+        spec = config["experiment"]
+        models = {
+            k: spec.get("assignments", {}).get(k, spec.get("model", "unknown"))
+            for k in state["agents"]
+        }
+        return {
+            "state": state,
+            "models": models,
+            "events": list(reversed([row[0] for row in rows])),
+        }
 
     def fork(self, run_id: str, tick: int, change: StockChange | None = None) -> str:
         """Copy a committed prefix atomically. Never overwrite historical evidence."""

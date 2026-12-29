@@ -5,12 +5,15 @@ import json
 import os
 import sys
 from pathlib import Path
+from time import time
 
 import psycopg
 from pydantic import ValidationError
 
+from .coordination import exclusive_inference
 from .engine import advance, exhausted, provider_failed
 from .gateway import OPTIONS, PROMPT_VERSION, GatewayError, Ollama
+from .scheduler import Scheduler
 from .store import Store
 from .world import Experiment, World, island
 
@@ -18,18 +21,32 @@ VERSION = {"prompt": PROMPT_VERSION, "options": OPTIONS, "engine": 2}
 
 
 class LocalModels:
-    def __init__(self, config: Experiment, *, allow_external: bool = False):
+    def __init__(
+        self,
+        config: Experiment,
+        run_id: str | None = None,
+        *,
+        allow_external: bool = False,
+    ):
         from .providers import configured
 
         self.ledger: tuple[Store, str] | None = None
+        if config.study and any(
+            name.startswith("provider:")
+            for name in (config.model, *config.assignments.values())
+        ):
+            raise ValueError("Study models must use native Ollama")
         self.config = config
+        self.scheduler = Scheduler(config, run_id) if config.study else None
         self.models = {
             name: configured(name.removeprefix("provider:"), config.timeout_seconds)
             if name.startswith("provider:")
             else Ollama(
                 name,
                 config.timeout_seconds,
-                os.getenv("OLLAMA_ENDPOINT", "http://127.0.0.1:11434"),
+                "http://127.0.0.1:11434"
+                if config.study
+                else os.getenv("OLLAMA_ENDPOINT", "http://127.0.0.1:11434"),
             )
             for name in {config.model, *config.assignments.values()}
         }
@@ -43,7 +60,38 @@ class LocalModels:
             if reserve > (config.max_cost_micros or 0):
                 raise ValueError("Missing or insufficient max_cost_micros")
 
-    def decide(self, context: dict, schema: dict) -> tuple[str, dict]:
+        if config.study:
+            for model in self.models.values():
+                model.keep_alive = config.keep_alive_seconds
+                model.options["num_ctx"] = config.context_limit
+                model.system_prompt += f" Use {config.language} for communication. Keep schema keys and action identifiers unchanged."
+                if config.reasoning != "off":
+                    model.think = config.reasoning
+
+    def decide_many(self, requests):
+        if not self.scheduler:
+            raise RuntimeError("Batch decisions require a study.")
+        return self.scheduler.batch(requests, self._request)
+
+    def committed(self, tick: int = 0, finished: bool = False):
+        if self.scheduler:
+            self.scheduler.committed()
+            if self.config.observer_model and tick and (tick % 24 == 0 or finished):
+                self.scheduler.release()
+
+    def decide(self, context, schema):
+        if self.scheduler:
+            result = self.decide_many([(context, schema)])[0]
+            if isinstance(result, GatewayError):
+                raise result
+            return result
+        name = self.config.assignments.get(context["id"], self.config.model)
+        if name.startswith("provider:"):
+            return self._request(context, schema)
+        with exclusive_inference():
+            return self._request(context, schema)
+
+    def _request(self, context: dict, schema: dict) -> tuple[str, dict]:
         name = self.config.assignments.get(context["id"], self.config.model)
         model = self.models[name]
         reserve = getattr(model, "reserve_micros", 0)
@@ -105,6 +153,10 @@ def main() -> int:
             if args.model and isinstance(data, dict):
                 data["model"] = args.model
             config = Experiment.model_validate(data)
+            if config.study:
+                raise ValueError(
+                    "Create benchmarked studies in the native manager, then use resume."
+                )
             world = island(config)
             run = None
         else:
@@ -143,7 +195,7 @@ def main() -> int:
                 raise ValueError("Incompatible runtime version")
             config = Experiment.model_validate(spec["experiment"])
             world = World.model_validate(state)
-        model = LocalModels(config, allow_external=args.allow_external)
+        model = LocalModels(config, run, allow_external=args.allow_external)
         if not run:
             run = db.create(
                 {"experiment": config.model_dump(), "version": version},
@@ -153,10 +205,38 @@ def main() -> int:
         log(run_id=run, start=world.tick)
         status = "paused"
         for _ in range(args.hours):
+            if config.deadline and time() >= config.deadline:
+                status = "deadline"
+                break
             if exhausted(world, config):
                 break
-            world, events = advance(world, config, model)
+            candidate, events = advance(world, config, model)
+            if config.study and any(e["outcome"] == "provider_error" for e in events):
+                status = "provider_error"
+                break
+            world = candidate
             db.commit(run, world.tick, world.model_dump(), events)
+            finished = exhausted(world, config)
+            model.committed(world.tick, finished)
+            if (
+                config.study
+                and config.observer_model
+                and (world.tick % 24 == 0 or finished)
+            ):
+                from manager.research import scheduled
+
+                try:
+                    scheduled(
+                        run,
+                        world.tick,
+                        config.observer_model,
+                        finished,
+                        digest=config.model_digests[config.observer_model],
+                        memory_limit_gib=config.memory_limit_gib,
+                        dsn=os.environ["DATABASE_URL"],
+                    )
+                except RuntimeError as exc:
+                    log(observer_error=str(exc), tick=world.tick)
             for event in events:
                 log(**event)
             if provider_failed(events):
