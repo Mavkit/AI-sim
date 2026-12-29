@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react'
 import { ChartNoAxesCombined, Download } from 'lucide-react'
 import './comparison.css'
+import Matched from './Matched'
+import Validation from './Validation'
 
 type Metrics = Record<string, number | null>
 type Data = {
+  study?: string
   id: string
   readonly: boolean
   start: number
@@ -27,6 +30,7 @@ type Data = {
 type Report = {
   model: string
   groups: Record<string, string>
+  prompt_version?: string
   observed: Metrics
   notes: { category: string; text: string; citations: string[] }[]
 }
@@ -171,8 +175,9 @@ function Observer({ data }: { data: Data }) {
       </summary>
       <small>
         All groups in this period, regardless of table filters. Scheduled
-        reports cover completed days and the entire finished trial. Commentary
-        may be incorrect. Verify citations against the recorded metrics.
+        reports cover completed days and the entire finished trial. New reports
+        calculate observations directly and use local inference for follow-up
+        questions.
       </small>
       <div className="cmp-controls">
         <button disabled={busy} onClick={() => request(false)}>
@@ -206,6 +211,12 @@ function Observer({ data }: { data: Data }) {
               .map(([key, name]) => key + ' = ' + name)
               .join(' · ')}
           </small>
+          {result.prompt_version !== 'observer-v2' && (
+            <small role="alert">
+              Legacy model commentary can misread the cited values. Verify each
+              statement against the recorded metrics.
+            </small>
+          )}
           {result.notes.map((note, i) => (
             <div className="ins-entry" key={i}>
               <h2>{note.category}</h2>
@@ -445,6 +456,12 @@ function Panel({ id, tick }: { id: string; tick: number }) {
           </table>
         </div>
       </details>
+      {measured === query && data.study && data.end > 0 && (
+        <>
+          <Validation key={id + data.end} id={id} end={data.end} />
+          <Matched id={id} end={data.end} />
+        </>
+      )}
       {measured === query && data.start < data.end && (
         <Observer key={data.start + '-' + data.end} data={data} />
       )}

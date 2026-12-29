@@ -26,3 +26,12 @@ def isolated_database():
         finally:
             os.environ["TEST_DATABASE_URL"] = dsn
             db.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(name)))
+
+
+@pytest.fixture(autouse=True)
+def isolated_inference_lock(tmp_path_factory, monkeypatch):
+    """Mocked clients must never contend with genuine local simulation workers."""
+    from genesis import coordination
+
+    lockdir = tmp_path_factory.mktemp("mock-inference")
+    monkeypatch.setattr(coordination, "gettempdir", lambda: str(lockdir))
