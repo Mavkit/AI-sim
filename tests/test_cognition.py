@@ -131,3 +131,43 @@ def test_disjoint_context(config):
     context = perceive(world, "a001")
     context["self"]["recent"][0]["proposal"]["action"] = "give"
     assert a.memories[0]["proposal"]["action"] == "rest"
+
+
+def test_voluntary_charter_log_and_control(config):
+    config.storehouses = True
+    control = config.model_copy(update={"storehouses": False})
+    experiment = island(config)
+    for person in experiment.agents.values():
+        person.location = "forest"
+        person.inventory["wood"] = 2
+    actions = Script(
+        {
+            (1, "a001"): {"action": "propose"},
+            (2, "a002"): {"action": "join"},
+            (3, "a001"): {"action": "deposit", "resource": "water"},
+            (4, "a003"): {"action": "withdraw", "resource": "water"},
+            (5, "a002"): {"action": "withdraw", "resource": "water"},
+        }
+    )
+    baseline = experiment.model_copy(deep=True)
+    baseline.storehouses = False
+    baseline, events = advance(baseline, control, actions)
+    assert "storehouse" not in actions.views[1, "a001"]
+    assert not baseline.commons and any(e["outcome"] == "disabled" for e in events)
+    changes = []
+    for _ in range(5):
+        experiment, events = advance(experiment, config, actions)
+        changes.extend(e for e in events if "institution_before" in e)
+    assert [e["proposal"]["action"] for e in changes] == [
+        "propose",
+        "join",
+        "deposit",
+        "withdraw",
+        "withdraw",
+    ]
+    assert changes[0]["institution_after"]["built_at"] is None
+    assert changes[1]["institution_after"]["built_at"] == 2
+    assert changes[3]["outcome"] != "accepted"
+    assert changes[3]["institution_before"] == changes[3]["institution_after"]
+    assert experiment.agents["a002"].inventory["water"] == 3
+    assert sum(a.inventory["wood"] for a in experiment.agents.values()) == 3

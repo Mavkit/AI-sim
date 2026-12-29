@@ -33,6 +33,7 @@ errors: dict[str, str] = {}
 
 
 class Trial(Record):
+    storehouses: bool = False
     name: Short
     population: int = Field(ge=1, le=100)
     seed: int = Field(ge=-(2**53 - 1), le=2**53 - 1)

@@ -138,3 +138,14 @@ it('does not expose writes on malformed trial data', async () => {
   await screen.findByText(/Cannot refresh trials/)
   expect(button('New trial').disabled).toBe(true)
 })
+
+it('enables voluntary institutions only on request', async () => {
+  const post = stub([])
+  render(<Runner busy={false} ready />)
+  await screen.findByText(/New trials start paused/)
+  fireEvent.click(button('New trial'))
+  fireEvent.click(screen.getByLabelText('Allow voluntary shared storehouses'))
+  fireEvent.click(button('Create trial'))
+  await screen.findByText('Paused')
+  expect(JSON.parse(post.mock.calls[0][1].body).storehouses).toBe(true)
+})

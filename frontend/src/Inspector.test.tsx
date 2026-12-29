@@ -243,3 +243,71 @@ it('refreshes without changing run, agent or tab on a checkpoint notification', 
   fireEvent.click(screen.getByText('Close inspector'))
   expect(close).toHaveBeenCalledOnce()
 })
+
+it('distinguishes proposed, active and expired storehouses by site', async () => {
+  const proposal = {
+    proposed_at: 3,
+    founder: 'a001',
+    built_at: null,
+    members: [],
+    stock: { food: 0, water: 0, wood: 0 },
+    materials: { wood: 0 },
+  }
+  const stored = {
+    ...proposal,
+    built_at: 4,
+    members: ['a002', 'a003'],
+    stock: { food: 4, water: 2, wood: 1 },
+    materials: { wood: 3 },
+  }
+  const activity = {
+    actor: 'a003',
+    location: 'forest',
+    tick: 7,
+    proposal: { action: 'deposit', resource: 'food' },
+    outcome: 'accepted',
+  }
+  const read = await open()
+  function change(tick: number) {
+    read.mockImplementation(async (url) =>
+      url === '/api/runs'
+        ? Response.json(runs)
+        : Response.json({
+            state: {
+              ...state,
+              tick,
+              commons: { beach: proposal, forest: stored },
+              agents: {
+                ...state.agents,
+                a002: { ...state.agents.a002, location: 'forest' },
+              },
+            },
+            events: [
+              activity,
+              { ...activity, actor: 'a001', outcome: 'rejected' },
+            ],
+          }),
+    )
+    fireEvent.click(screen.getByText('Refresh runs'))
+  }
+  change(7)
+  await screen.findByText('Open until hour 51')
+  expect(screen.getByText(/pledges 2 wood/)).toBeDefined()
+  expect(screen.queryByText('Shared supplies')).toBeNull()
+  expect(screen.queryByText(/deposited food/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Select Bea at forest' }))
+  const card = within(
+    screen.getByRole('region', { name: 'Storehouse at forest' }),
+  )
+  expect(card.getByText('Bea, Cai')).toBeDefined()
+  expect(card.getByText('Proposed by Ari at hour 3')).toBeDefined()
+  expect(card.getByText('food 4 · water 2 · wood 1')).toBeDefined()
+  expect(card.getByText('wood 3')).toBeDefined()
+  fireEvent.click(card.getByText('Recent site activity'))
+  expect(card.getByText(/Cai deposited food/)).toBeDefined()
+  expect(card.queryByText(/Ari deposited food/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Select Ari at beach' }))
+  change(51)
+  await screen.findByText('Expired at hour 51')
+  expect(screen.queryByText(/pledges 2 wood/)).toBeNull()
+})

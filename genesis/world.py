@@ -7,7 +7,8 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import social
+from . import commons, social
+from .commons import Storehouse
 from .memory import Memory
 
 Resource = Literal["food", "water", "wood"]
@@ -39,6 +40,7 @@ class Profile(Record):
 
 
 class Experiment(Record):
+    storehouses: bool = False
     profiles: dict[str, Profile] = Field(default_factory=dict)
     reflection_interval: int = Field(default=4, ge=1, le=100)
     recall_limit: int = Field(default=4, ge=1, le=6)
@@ -105,6 +107,8 @@ class Agent(Record):
 
 
 class World(Record):
+    storehouses: bool = False
+    commons: dict[Location, Storehouse] = Field(default_factory=dict)
     tick: int = 0
     decisions: int = 0
     tokens: int = 0
@@ -197,6 +201,7 @@ def island(config: Experiment) -> World:
             )
             agents[actor] = agent
     return World(
+        storehouses=config.storehouses,
         sites={k: v.model_copy(deep=True) for k, v in config.sites.items()},
         agents=agents,
     )
@@ -239,6 +244,8 @@ def perceive(world: World, actor: str, limit: int = 4) -> dict:
         "social": social.view(agent, ids, world.tick),
         "recall": recalled,
     }
+    if world.storehouses:
+        context["storehouse"] = commons.view(world, actor)
     for entries, index in (
         (recalled["episodes"], -1),
         (recalled["observations"], -1),

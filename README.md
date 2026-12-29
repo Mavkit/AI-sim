@@ -65,3 +65,7 @@ docker compose run --rm -T --entrypoint python lab -m pytest -q -p no:cacheprovi
 ```
 
 Each test session creates and removes a dedicated PostgreSQL schema. The test user needs schema creation privileges. CI uses disposable PostgreSQL and mocks inference. For host development create a Python 3.12 virtual environment, install requirements.txt, run `python -m pytest tests` and `ruff check`. Set TEST_DATABASE_URL for integration tests and DATABASE_URL for the host CLI. SQL migrations apply automatically. Never point tests at research data.
+
+## Optional collective property
+
+Enable **Allow voluntary shared storehouses** in a new trial or set `"storehouses": true` in its JSON. The control condition leaves the option disabled. Eligible agents may propose, jointly construct, use or leave a storehouse. [Charter terms](docs/commons.md) specify voluntary entry, withdrawal privileges and material recovery. The fixed charter is one experimental mechanism. Neither proposals nor completed buildings are guaranteed.
