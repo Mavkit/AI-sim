@@ -6,7 +6,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query
 
+from genesis.__main__ import VERSION
+from genesis.replay import verify
 from genesis.store import Store
+from genesis.world import Experiment
 
 from .comparison import compare
 
@@ -29,6 +32,38 @@ VARIABLES = {
     "assignment_seed",
     "deadline",
 }
+
+
+def shared_events(events, config, state):
+    """Replay verifies eligibility (age, passage, death) and exact routine turns.
+    Separately check inference metadata, which Recorded passes through unchanged.
+    """
+    experiment = Experiment.model_validate(config)
+    turns = Counter()
+    for event in events:
+        source = event.get("source")
+        if source in ("model", "routine"):
+            actor = event["actor"]
+            model = experiment.model_for(actor)
+            usage = event.get("usage") or {}
+            pin = experiment.model_digests.get(model)
+            if (
+                event.get("model") != model
+                or not pin
+                or event.get("origin") != state["atlas"]["origins"].get(actor)
+                or event["outcome"] == "provider_error"
+                or (
+                    source == "model"
+                    and (usage.get("model") != model or usage.get("digest") != pin)
+                )
+            ):
+                raise ValueError(
+                    "Shared-world model attribution differs from the study record."
+                )
+            turns[actor] += 1
+        yield event
+    if turns != Counter({k: p["turns"] for k, p in state["agents"].items()}):
+        raise ValueError("Incomplete eligible turn history.")
 
 
 def audited(events, config, end):
@@ -77,7 +112,7 @@ def matched(db: Store, first: str, second: str, end: int) -> dict:
             raise ValueError(
                 "Use independently created international study runs. Forks share history."
             )
-        if not config["study"].startswith("international-v1/"):
+        if not config["study"].startswith(("international-v1/", "archipelago-")):
             raise ValueError("Study protocol is unsupported.")
         if set(config["assignments"]) != set(world["agents"]):
             raise ValueError("Missing agent assignments.")
@@ -96,9 +131,13 @@ def matched(db: Store, first: str, second: str, end: int) -> dict:
     rows = []
     for uid, config, world in zip(runs, configs, initial, strict=True):
         _, state = db.load(uid, end)
-        summary = compare(
-            config, world, state, audited(db.events(uid, through=end), config, end), 0
-        )
+        events = db.events(uid, through=end)
+        if config.get("geography"):
+            verify(db, uid, VERSION, through=end)
+            decisions = shared_events(events, config, state)
+        else:
+            decisions = audited(events, config, end)
+        summary = compare(config, world, state, decisions, 0)
         rows.append({person["actor"]: person for person in summary["people"]})
     transitions = defaultdict(list)
     for actor in sorted(initial[0]["agents"]):
@@ -114,6 +153,7 @@ def matched(db: Store, first: str, second: str, end: int) -> dict:
         "assignment_seeds": [c["assignment_seed"] for c in configs],
         "language": configs[0]["language"],
         "revisions": [left, right],
+        "founders_only": bool(configs[0].get("geography")),
         "turns_per_actor": len(range(1, end + 1, configs[0]["decision_interval"])),
         "transitions": [
             {
@@ -131,7 +171,7 @@ def matched(db: Store, first: str, second: str, end: int) -> dict:
 
 
 @router.get("/api/runs/{uid}/matched/{other}")
-def paired(uid: UUID, other: UUID, end: int = Query(ge=1, le=8760)):
+def paired(uid: UUID, other: UUID, end: int = Query(ge=1, le=87600)):
     from .trials import DSN
 
     try:
@@ -141,5 +181,5 @@ def paired(uid: UUID, other: UUID, end: int = Query(ge=1, le=8760)):
         raise HTTPException(
             404, "Both studies must have reached the selected checkpoint."
         ) from exc
-    except ValueError as exc:
+    except (RuntimeError, ValueError) as exc:
         raise HTTPException(422, str(exc)) from exc

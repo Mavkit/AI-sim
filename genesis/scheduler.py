@@ -122,6 +122,7 @@ class Scheduler:
         if not all(config.model_digests.get(name) for name in self.names):
             raise ValueError("All study models require pinned digests.")
         self.path = PENDING / (_key(str(run_id)) + ".json") if run_id else None
+        self.cancelled = None
         self.previous = None
         self.initial_swap = None
         self.peaks = {}
@@ -210,7 +211,7 @@ class Scheduler:
         groups = {}
         results = {}
         for i, (context, _) in enumerate(requests):
-            name = config.assignments.get(context["id"], config.model)
+            name = config.model_for(context["id"])
             if str(i) in saved:
                 raw, usage = saved[str(i)]
                 results[i] = (raw, usage)
@@ -218,7 +219,7 @@ class Scheduler:
                 groups.setdefault(name, []).append(i)
 
         loaded = _resident()
-        self._check(_inventory(), loaded)
+        inventory = self._check(_inventory(), loaded)
 
         def invoke(i):
             try:
@@ -226,7 +227,15 @@ class Scheduler:
             except GatewayError as exc:
                 return exc
 
-        for name in sorted(groups, key=lambda n: n not in loaded):
+        # Keep resident groups first, then load the largest cold group while
+        # headroom is highest. Settlement order remains independent of loading.
+        def priority(name):
+            return (
+                name not in loaded,
+                -inventory[name]["required"] if config.geography else 0,
+            )
+
+        for name in sorted(groups, key=priority):
             released = bool(
                 self.previous and self.previous != name and self.previous in loaded
             )
@@ -236,6 +245,10 @@ class Scheduler:
             self.previous = name
             indices = groups[name]
             while indices:
+                if self.cancelled and self.cancelled():
+                    raise RuntimeError(
+                        "Stopped between calls. Saved responses are retained for resume."
+                    )
                 if config.deadline and time() >= config.deadline:
                     raise RuntimeError("Study deadline reached.")
                 width, loaded = self._admit(name, loaded, released)
@@ -271,6 +284,20 @@ class Scheduler:
                         "pressure": host["pressure"],
                         "cold": cold,
                         "digest": config.model_digests[name],
+                        **(
+                            {
+                                "quantization": next(
+                                    (
+                                        row.get("quantization")
+                                        for row in host["models"]
+                                        if row["name"] == name
+                                    ),
+                                    None,
+                                )
+                            }
+                            if config.geography
+                            else {}
+                        ),
                     }
                     results[index] = saved[str(index)] = (raw, telemetry)
                 self._check(host, loaded)

@@ -1,3 +1,4 @@
+import Archipelago, { type Atlas, type Research } from './Archipelago'
 import Comparison from './Comparison'
 import Evidence from './Evidence'
 import Institutions, {
@@ -85,6 +86,7 @@ type Storehouse = {
 type Snapshot = {
   models?: Record<string, string>
   state: InstitutionsState & {
+    atlas?: Atlas
     agents: Agents
     tick: number
     sites?: Sites
@@ -924,10 +926,19 @@ function LocalStore({ snapshot, id }: { snapshot: Snapshot; id: string }) {
   )
 }
 
-function Trial({ snapshot }: { snapshot: Snapshot }) {
+function Trial({
+  snapshot,
+  run,
+  seek,
+}: {
+  snapshot: Snapshot
+  run: string
+  seek: (tick: number) => void
+}) {
   const { agents, tick } = snapshot.state
   const ids = Object.keys(agents).sort()
-  const [id, select] = useState(ids[0])
+  const [selected, select] = useState(ids[0])
+  const id = agents[selected] ? selected : ids[0]
   const [tab, setTab] = useState('Timeline')
   if (!id) return <small>No agents in this checkpoint.</small>
   return (
@@ -942,14 +953,25 @@ function Trial({ snapshot }: { snapshot: Snapshot }) {
           ))}
         </select>
       </label>
-      {snapshot.state.sites && Object.keys(snapshot.state.sites).length > 0 && (
-        <SiteMap
+      {snapshot.state.atlas?.homes ? (
+        <Global
           snapshot={snapshot}
-          sites={snapshot.state.sites}
-          agents={agents}
+          run={run}
+          seek={seek}
           id={id}
           choose={select}
         />
+      ) : (
+        snapshot.state.sites &&
+        Object.keys(snapshot.state.sites).length > 0 && (
+          <SiteMap
+            snapshot={snapshot}
+            sites={snapshot.state.sites}
+            agents={agents}
+            id={id}
+            choose={select}
+          />
+        )
       )}
       <div className="ins-panels">
         <div>
@@ -1016,6 +1038,55 @@ function Trial({ snapshot }: { snapshot: Snapshot }) {
   )
 }
 
+function Global({
+  snapshot,
+  run,
+  seek,
+  id,
+  choose,
+}: {
+  snapshot: Snapshot
+  run: string
+  seek: (n: number) => void
+  id: string
+  choose: (key: string) => void
+}) {
+  const [q, search] = useState('')
+  const [page, turn] = useState(0)
+  const result = useRead<Research>(
+    '/api/runs/' +
+      encodeURIComponent(run) +
+      '/civilizations?end=' +
+      snapshot.state.tick +
+      '&q=' +
+      encodeURIComponent(q) +
+      '&page=' +
+      page,
+    0,
+  )
+  return (
+    <>
+      {result?.failed && <small>Could not read civilization evidence.</small>}
+      <Archipelago
+        atlas={snapshot.state.atlas!}
+        agents={snapshot.state.agents}
+        sites={snapshot.state.sites!}
+        models={snapshot.models ?? {}}
+        id={id}
+        choose={choose}
+        research={result?.data}
+        page={page}
+        turn={turn}
+        search={(value) => {
+          turn(0)
+          search(value)
+        }}
+        seek={seek}
+      />
+    </>
+  )
+}
+
 function Detail({
   id,
   revision,
@@ -1061,7 +1132,7 @@ function Detail({
         </div>
       )}
       <Comparison id={id} tick={result.data.state.tick} />
-      <Trial snapshot={result.data} />
+      <Trial snapshot={result.data} run={id} seek={seek} />
     </>
   )
 }

@@ -6,8 +6,8 @@ from typing import Literal, Protocol, Self, get_args
 
 from pydantic import Field, ValidationError, model_validator
 
-from . import commons, enterprise, governance, market, social
-from .gateway import GatewayError
+from . import archipelago, commons, enterprise, governance, market, social
+from .gateway import GatewayError, build_messages
 from .world import Experiment, Record, Resource, World, perceive
 
 
@@ -17,6 +17,24 @@ class Provider(Protocol):
 
 class Proposal(Record):
     action: Literal[
+        "design",
+        "revise",
+        "test",
+        "assist",
+        "produce",
+        "teach",
+        "offer_method",
+        "buy_method",
+        "idea",
+        "abandon",
+        "travel",
+        "settle",
+        "cultivate",
+        "parent",
+        "dispute",
+        "contest",
+        "yield_claim",
+        "share_map",
         "invite",
         "agree",
         "refuse",
@@ -78,6 +96,7 @@ class Proposal(Record):
     @model_validator(mode="after")
     def arguments(self) -> Self:
         expected = {
+            **archipelago.ARGS,
             "invite": {"target", "pact", "title"},
             "agree": {"target"},
             "refuse": {"target"},
@@ -169,12 +188,24 @@ SCHEMA = Proposal.model_json_schema()
 
 def apply(world: World, actor: str, p: Proposal, *, audit: dict | None = None) -> str:
     agent = world.agents[actor]
+    if world.atlas.get("protocol") == 2 and (
+        actor in world.atlas["deaths"]
+        or actor in world.atlas["passages"]
+        or agent.age < 18
+    ):
+        return "inactive"
     site = world.sites[agent.location]
     item = p.resource
+    if p.action in archipelago.ARGS:
+        if not world.atlas:
+            return "disabled"
+        return archipelago.act(world, actor, p, audit if audit is not None else {})
     if p.action == "move":
         if p.target not in site.routes:
             return "unreachable"
         agent.location = p.target
+        if world.atlas:
+            archipelago.sight(world, actor, audit if audit is not None else {})
     elif p.action == "gather":
         assert item is not None
         if not site.stock.get(item, 0):
@@ -249,7 +280,15 @@ def available(context: dict) -> dict:
         alternatives.append(
             (
                 "invite",
-                {"target": peers, "pact": list(get_args(social.Pact)), "title": None},
+                {
+                    "target": peers,
+                    "pact": [
+                        p
+                        for p in get_args(social.Pact)
+                        if "local" in context or p not in social.REGIONAL_PACTS
+                    ],
+                    "title": None,
+                },
             )
         )
         for operation in ("agree", "refuse"):
@@ -262,6 +301,8 @@ def available(context: dict) -> dict:
         alternatives.extend(governance.choices(context))
         alternatives.extend(market.choices(context))
         alternatives.extend(enterprise.choices(context))
+    if "local" in context:
+        alternatives.extend(archipelago.choices(context))
     for action, fields in alternatives:
         if any(v == [] for v in fields.values()):
             continue
@@ -276,7 +317,11 @@ def available(context: dict) -> dict:
                 else {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 40 if key == "title" else 200,
+                    "maxLength": 24
+                    if key == "target"
+                    else 40
+                    if key == "title"
+                    else 200,
                 }
             )
         required = list(props)
@@ -311,14 +356,22 @@ def token_reserve(config: Experiment) -> int:
 
 
 def exhausted(world: World, config: Experiment) -> bool:
+    size = (
+        world.atlas["next_round_size"]
+        if "next_round_size" in world.atlas
+        else sum(
+            a.age >= 18 and k not in world.atlas["deaths"]
+            for k, a in world.agents.items()
+        )
+        if world.atlas
+        else config.population
+    )
     return (
         world.budget_blocked
         or world.tick >= config.duration_hours
-        or world.decisions + (config.population if config.study else 1)
-        > config.max_decisions
+        or world.decisions + (size if config.study else 1) > config.max_decisions
         or config.max_tokens is not None
-        and world.tokens
-        + token_reserve(config) * (config.population if config.study else 1)
+        and world.tokens + token_reserve(config) * (size if config.study else 1)
         > config.max_tokens
     )
 
@@ -328,7 +381,7 @@ def prepare_turn(world: World, config: Experiment, actor: str) -> dict:
     site = world.sites[agent.location]
     agent.memory.observe(world.tick, agent.location, site.stock, site.routes)
     context = perceive(world, actor, config.recall_limit)
-    if config.study:
+    if config.study and not world.atlas:
         context["survival"] = (
             "Find water at the spring, food in the fields and wood in the forest. Travel only by listed routes."
         )
@@ -382,13 +435,18 @@ def take_turn(
         if agent.notified and not config.study
         else "scheduled",
     }
+    if world.atlas:
+        event["observation"] = context
+        event["prompt_version"] = config.study.split("/")[0]
+        event["origin"] = world.atlas["origins"][actor]
+        event["model"] = config.model_for(actor)
     routine = agent.routine
     agent.routine = None
     agent.notified = False
     try:
         if (
             routine
-            and prepared is None
+            and (prepared is None or (world.atlas and result is None))
             and event["trigger"] == "scheduled"
             and not context["reflect"]
             and max(agent.needs.values()) < 80
@@ -416,7 +474,19 @@ def take_turn(
             exclude_none=True, exclude_defaults=True
         )
         peer = proposal.target if proposal.action in SOCIAL else None
-        if (
+        if proposal.action in archipelago.ARGS and not any(
+            all(
+                key in variant["properties"]
+                and (
+                    "enum" not in variant["properties"][key]
+                    or getattr(proposal, key) in variant["properties"][key]["enum"]
+                )
+                for key in ["action", *archipelago.ARGS[proposal.action]]
+            )
+            for variant in available(context)["anyOf"]
+        ):
+            event["outcome"] = "unavailable"
+        elif (
             proposal.action in MARKET
             and proposal.target
             and proposal.target
@@ -540,6 +610,25 @@ def take_turn(
         }
     if "levy" in event:
         memory["levy"] = event["levy"]
+    if world.atlas and event["outcome"] == "accepted":
+        for contact in world.atlas["contacts"].values():
+            if (
+                contact["witness"] == actor
+                and contact["initiator"] in context["peers"]
+                and "response" not in contact
+                and proposal.target == contact["initiator"]
+            ):
+                contact["response"] = {"hour": world.tick, "action": proposal.action}
+                event["contact_response"] = contact["initiator"]
+        if proposal.action == "agree" and event["invitation"]["pact"] == "truce":
+            pair = sorted([actor, proposal.target])
+            if pair in world.atlas["disputes"]:
+                world.atlas["disputes"].remove(pair)
+    if world.atlas.get("protocol") == 2 and event["source"] == "model":
+        # Persist the exact user payload, including the legal action fields.
+        event["observation"] = json.loads(
+            build_messages(context, available(context))[1]["content"]
+        )
     agent.remember(memory)
     return event
 
@@ -597,9 +686,17 @@ def advance(
                     },
                 }
             )
+    if world.atlas:
+        events.extend(archipelago.clock(world))
     scheduled = (world.tick - 1) % config.decision_interval == 0
     order = []
     for key, agent in sorted(world.agents.items()):
+        if world.atlas and (
+            key in world.atlas["deaths"]
+            or key in world.atlas["passages"]
+            or agent.age < 18
+        ):
+            continue
         for item, rate in (("food", 4), ("water", 6)):
             agent.needs[item] = min(100, agent.needs[item] + rate)
         if scheduled or (
@@ -610,9 +707,24 @@ def advance(
     if config.study and order:
         # Freeze all private observations before allowing any action to settle.
         contexts = [prepare_turn(world, config, actor) for actor in order]
-        requests = [(context, available(context)) for context in contexts]
+        if world.atlas:
+            from copy import deepcopy
+
+            contexts = deepcopy(contexts)
+
+        # A confirmed one-turn routine consumes the same opportunity as inference.
+        def routine_due(ctx):
+            return (
+                world.atlas
+                and world.agents[ctx["id"]].routine
+                and not ctx["reflect"]
+                and max(ctx["self"]["needs"].values()) < 80
+            )
+
+        calls = [ctx for ctx in contexts if not routine_due(ctx)]
+        requests = [(context, available(context)) for context in calls]
         batch = getattr(provider, "decide_many", None)
-        if batch:
+        if batch and requests:
             answers = batch(requests)
         else:
             answers = []
@@ -621,9 +733,14 @@ def advance(
                     answers.append(provider.decide(context, schema))
                 except GatewayError as exc:
                     answers.append(exc)
-        for actor, context, answer in zip(order, contexts, answers, strict=True):
+        results = {
+            ctx["id"]: answer for ctx, answer in zip(calls, answers, strict=True)
+        }
+        for actor, context in zip(order, contexts, strict=True):
+            answer = results.get(actor)
             world.decisions += 1
             events.append(take_turn(world, config, actor, provider, context, answer))
+        archipelago.reserve_round(world, config)
         return world, events
     for actor in order:
         if (
@@ -637,6 +754,7 @@ def advance(
             break
         world.decisions += 1
         events.append(take_turn(world, config, actor, provider))
+    archipelago.reserve_round(world, config)
     return world, events
 
 

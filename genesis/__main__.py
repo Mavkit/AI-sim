@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from .coordination import exclusive_inference
 from .engine import advance, exhausted, provider_failed
-from .gateway import OPTIONS, PROMPT_VERSION, GatewayError, Ollama
+from .gateway import OPTIONS, PROMPT_VERSION, GatewayError, Ollama, study_prompt
 from .scheduler import Scheduler
 from .store import Store
 from .world import Experiment, World, island
@@ -64,7 +64,7 @@ class LocalModels:
             for model in self.models.values():
                 model.keep_alive = config.keep_alive_seconds
                 model.options["num_ctx"] = config.context_limit
-                model.system_prompt += f" Use {config.language} for communication. Keep schema keys and action identifiers unchanged."
+                model.system_prompt = study_prompt(config.language)
                 if config.reasoning != "off":
                     model.think = config.reasoning
 
@@ -85,14 +85,14 @@ class LocalModels:
             if isinstance(result, GatewayError):
                 raise result
             return result
-        name = self.config.assignments.get(context["id"], self.config.model)
+        name = self.config.model_for(context["id"])
         if name.startswith("provider:"):
             return self._request(context, schema)
         with exclusive_inference():
             return self._request(context, schema)
 
     def _request(self, context: dict, schema: dict) -> tuple[str, dict]:
-        name = self.config.assignments.get(context["id"], self.config.model)
+        name = self.config.model_for(context["id"])
         model = self.models[name]
         reserve = getattr(model, "reserve_micros", 0)
         if reserve:
@@ -143,6 +143,11 @@ def main() -> int:
                 help="Authorize configured external inference for this invocation",
             )
             sub.add_argument("--hours", type=int, default=1)
+            sub.add_argument(
+                "--approve-extended",
+                action="store_true",
+                help="Approve more than one day of shared-world simulation",
+            )
     args = parser.parse_args()
     if getattr(args, "hours", 1) < 1:
         parser.error("--hours must be positive")
@@ -195,6 +200,8 @@ def main() -> int:
                 raise ValueError("Incompatible runtime version")
             config = Experiment.model_validate(spec["experiment"])
             world = World.model_validate(state)
+        if config.geography and args.hours > 24 and not args.approve_extended:
+            raise ValueError("Extended shared-world runs require --approve-extended")
         model = LocalModels(config, run, allow_external=args.allow_external)
         if not run:
             run = db.create(

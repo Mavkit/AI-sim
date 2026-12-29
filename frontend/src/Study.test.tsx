@@ -49,3 +49,41 @@ it('requires a new preview after changing a study and submits the reviewed distr
   )
   expect(fetcher).toHaveBeenCalledTimes(2)
 })
+
+it('previews a single shared world with ordered, repeatable assignments', async () => {
+  const fetcher = vi.fn(async (_url: string, _options: RequestInit) =>
+    Response.json([]),
+  )
+  vi.stubGlobal('fetch', fetcher)
+  render(
+    <Study
+      templates={{
+        '002': ['International', { local: 4 }],
+        '006': [
+          'The Five Civilizations',
+          { a: 20, b: 20, c: 20, d: 20, e: 20 },
+        ],
+      }}
+      blocked={false}
+      create={vi.fn()}
+    />,
+  )
+  fireEvent.change(screen.getByLabelText('Research design'), {
+    target: { value: '006' },
+  })
+  expect(screen.getByText('100 adults per world')).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('Experiment preset'), {
+    target: { value: 'Technical' },
+  })
+  fireEvent.change(screen.getByLabelText('Model 2'), { target: { value: 'a' } })
+  expect(screen.getByText('10 adults per world')).toBeTruthy()
+  fireEvent.click(screen.getByText('Check models and estimate'))
+  await screen.findByText('Create paused study')
+  expect(JSON.parse(String(fetcher.mock.calls[0][1].body))).toMatchObject({
+    template: '006',
+    islands: ['a', 'a', 'c', 'd', 'e'],
+    inhabitants: 2,
+    duration_hours: 24,
+    geography: { growth: false, distance: 8 },
+  })
+})

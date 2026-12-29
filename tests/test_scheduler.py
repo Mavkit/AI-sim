@@ -156,6 +156,33 @@ def test_block_other_native_clients_during_study(environment, monkeypatch):
             runtime.scheduler.release()
 
 
+def test_shared_load_order_and_delayed_release(environment, monkeypatch):
+    from genesis.world import Geography
+
+    config, host, loaded, requests = environment
+    config.geography = Geography()
+    host["models"][1]["required"] = 5 * GIB
+    calls = []
+
+    def decide(ctx, schema):
+        name = config.model_for(ctx["id"])
+        loaded[name] = {"size": GIB, "digest": config.model_digests[name]}
+        calls.append(name)
+        return ctx["id"], {}
+
+    def unload(name):
+        loaded.pop(name)
+        host["available"] = 5 * GIB
+
+    monkeypatch.setattr(scheduler, "_unload", unload)
+    monkeypatch.setattr(
+        scheduler, "sleep", lambda seconds: host.update(available=8 * GIB)
+    )
+    results = scheduler.Scheduler(config, None).batch(requests, decide)
+    assert calls == ["two", "one", "one"]
+    assert [answer for answer, _ in results] == ["a001", "a002", "a003"]
+
+
 def test_retry_cold_only_after_memory_is_released(environment, monkeypatch):
     config, host, loaded, requests = environment
     runtime = LocalModels(config)

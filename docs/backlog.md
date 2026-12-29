@@ -41,3 +41,15 @@ Already implemented for reuse are the single-writer Island engine, seeded adult 
 |10|Comparison and export|Partial. Retain raw evidence and add model-level exports with measurement limits.|
 |11|Validation|Partial. Test isolation, recovery, conflicts, UI and staged local rollout before long trials.|
 |12|Documentation|Partial. Record architecture decisions, reproducibility controls, actual measurements and unresolved gates.|
+
+## 006 · [The Five Civilizations](https://github.com/Mavkit/AI-sim/issues/32)
+
+004 runs separate Island copies. Keep the existing study compiler, grouped scheduler,
+local qualification, private memories, agreements, markets, charter votes, JSONB
+checkpoints, recorded replay, forks and observer. No schema conversion needed.
+
+1. Compile one seeded, matched archipelago with independent model placement and private observations.
+2. Validate optional research, production, travel, contact and local transfer in engine turns.
+3. Add bounded generations, disputes and negotiated outcomes using existing social rules.
+4. Expose presets, time controls, geographic inspection and evidence per origin even for repeated models.
+5. Verify isolation, costs, replay and hardware gates before extended trials.

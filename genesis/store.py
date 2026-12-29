@@ -141,7 +141,12 @@ class Store:
                 )
 
     def events(
-        self, run_id: str, *, after: int = 0, through: int = 2**63 - 1
+        self,
+        run_id: str,
+        *,
+        after: int = 0,
+        through: int = 2**63 - 1,
+        compact: bool = False,
     ) -> Iterator[dict]:
         run = UUID(run_id)
         with self._db.transaction(), self._db.cursor(name="genesis_export") as cursor:
@@ -150,9 +155,9 @@ class Store:
             ).fetchone():
                 raise KeyError(run_id)
             cursor.execute(
-                """SELECT payload FROM genesis_events WHERE run_id = %s AND tick > %s
+                """SELECT CASE WHEN %s THEN payload - 'observation' - 'response_json' ELSE payload END FROM genesis_events WHERE run_id = %s AND tick > %s
                    AND tick <= %s ORDER BY tick, ordinal""",
-                (run, after, through),
+                (compact, run, after, through),
             )
             for (event,) in cursor:
                 yield event
@@ -214,7 +219,7 @@ class Store:
                    r.config->'experiment'->'duration_hours',r.config->'experiment'->'max_decisions',
                    r.config->'experiment'->'max_tokens',r.config->'experiment'->'study',
                    r.config->'experiment'->'context_limit',r.config->'experiment'->'population',
-                   r.config->'experiment'->'deadline'
+                   r.config->'experiment'->'deadline',c.state->'atlas'->'next_round_size'
             FROM genesis_runs r JOIN genesis_checkpoints c
               ON r.id=c.run_id AND r.latest_tick=c.tick
             WHERE r.config ? 'experiment' AND c.state ? 'agents'
@@ -236,6 +241,7 @@ class Store:
                         "context_limit",
                         "population",
                         "deadline",
+                        "next_round_size",
                     ),
                     row,
                     strict=True,
@@ -258,7 +264,7 @@ class Store:
         if "experiment" not in config or "agents" not in state:
             raise KeyError(run_id)
         rows = self._db.execute(
-            """SELECT payload - 'response_json' FROM genesis_events
+            """SELECT payload - 'response_json' - 'observation' FROM genesis_events
             WHERE run_id=%s AND tick<=%s ORDER BY tick DESC, ordinal DESC LIMIT 500""",
             (UUID(run_id), state["tick"]),
         )
@@ -267,6 +273,9 @@ class Store:
             k: spec.get("assignments", {}).get(k, spec.get("model", "unknown"))
             for k in state["agents"]
         }
+        if spec.get("geography"):
+            config006 = Experiment.model_validate(spec)
+            models = {k: config006.model_for(k) for k in state["agents"]}
         return {
             "state": state,
             "models": models,

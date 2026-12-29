@@ -14,6 +14,7 @@ from fastapi import (
     APIRouter,
     BackgroundTasks,
     HTTPException,
+    Query,
     WebSocket,
     WebSocketDisconnect,
 )
@@ -22,7 +23,7 @@ from starlette.concurrency import run_in_threadpool
 
 from genesis.__main__ import VERSION, LocalModels
 from genesis.engine import advance, exhausted, provider_failed
-from genesis.gateway import OPTIONS
+from genesis.gateway import OPTIONS, study_prompt
 from genesis.store import Store
 from genesis.world import Experiment, Record, Short, StockChange, World, island
 
@@ -34,6 +35,7 @@ router = APIRouter()
 router.include_router(research.router)
 gate = Lock()
 pause = Event()
+stop = Event()
 active: str | None = None
 errors: dict[str, str] = {}
 
@@ -99,6 +101,8 @@ def trials():
         if r["version"] != VERSION:
             continue
         size = r["population"] if r.get("study") else 1
+        if r.get("next_round_size") is not None:
+            size = r["next_round_size"]
         finished = (
             r["tick"] >= r["duration_hours"]
             or r["decisions"] + size > r["max_decisions"]
@@ -214,6 +218,11 @@ def create(body: Trial | studies.Study):
                             "experiment": config.model_dump(),
                             "estimated_seconds": seconds,
                             "timing_samples": samples,
+                            **(
+                                {"system_prompt": study_prompt(config.language)}
+                                if config.geography
+                                else {}
+                            ),
                             "benchmarks": {
                                 k: scores[k]
                                 for k in config.model_digests
@@ -260,12 +269,22 @@ def create(body: Trial | studies.Study):
         gate.release()
 
 
-def execute(run: str, config: Experiment, world: World, step: bool):
+def execute(
+    run: str,
+    config: Experiment,
+    world: World,
+    step: bool,
+    hours: int = 0,
+    delay_ms: int = 0,
+):
+    until = world.tick + hours
     global active
     try:
         models = (
             LocalModels(config, run_id=run) if config.study else LocalModels(config)
         )
+        if config.geography:
+            models.scheduler.cancelled = stop.is_set
         with Store(DSN) as db:
             while not pause.is_set() and not exhausted(world, config):
                 if config.deadline and time() >= config.deadline:
@@ -274,6 +293,8 @@ def execute(run: str, config: Experiment, world: World, step: bool):
                     )
                     break
                 world, events = advance(world, config, models)
+                if stop.is_set():
+                    break
                 if config.study and any(
                     event["outcome"] == "provider_error" for event in events
                 ):
@@ -301,8 +322,10 @@ def execute(run: str, config: Experiment, world: World, step: bool):
                         "Inference unavailable. Check Ollama and the assigned models."
                     )
                     break
-                if step:
+                if step or (hours and world.tick >= until):
                     break
+                if delay_ms:
+                    pause.wait(delay_ms / 1000)
     except RuntimeError as exc:
         errors[run] = f"Stopped at last committed checkpoint. {exc}"
     except (ValueError, OSError, psycopg.Error) as exc:
@@ -314,15 +337,22 @@ def execute(run: str, config: Experiment, world: World, step: bool):
 
 @router.post("/api/trials/{uid}/{action}")
 def control(
-    uid: UUID, action: Literal["start", "step", "pause"], tasks: BackgroundTasks
+    uid: UUID,
+    action: Literal["start", "step", "pause", "stop"],
+    tasks: BackgroundTasks,
+    approved: bool = False,
+    hours: int = Query(0, ge=0, le=8760),
+    delay_ms: int = Query(0, ge=0, le=10000),
 ):
     global active
     from .server import guard_models
 
     run = str(uid)
-    if action == "pause":
+    if action in ("pause", "stop"):
         if active != run:
             raise HTTPException(409, "Trial is not running")
+        if action == "stop":
+            stop.set()
         pause.set()
         return {"ok": True}
     if not gate.acquire(False):
@@ -339,6 +369,13 @@ def control(
             raise HTTPException(409, "Trial finished")
         if config.deadline and time() >= config.deadline:
             raise HTTPException(409, "Real-world deadline reached")
+        if (
+            config.geography
+            and action == "start"
+            and not approved
+            and (hours or config.duration_hours - world.tick) > 24
+        ):
+            raise HTTPException(409, "Extended run requires explicit approval")
         if config.study:
             digests, _ = studies.qualify(set(config.model_digests))
             if digests != config.model_digests:
@@ -348,9 +385,15 @@ def control(
                 )
         guard_models(config)
         errors.pop(run, None)
+        stop.clear()
         pause.clear()
         active = run
-        tasks.add_task(execute, run, config, world, action == "step")
+        if config.geography:
+            tasks.add_task(
+                execute, run, config, world, action == "step", hours, delay_ms
+            )
+        else:
+            tasks.add_task(execute, run, config, world, action == "step")
         queued = True
         return {"ok": True}
     except KeyError as exc:
@@ -393,7 +436,7 @@ async def watch(socket: WebSocket):
 
 class Fork(Record):
     change: StockChange | None = None
-    tick: int = Field(ge=0, le=8760)
+    tick: int = Field(ge=0, le=87600)
 
 
 @router.post("/api/runs/{uid}/fork")
@@ -413,21 +456,13 @@ def fork(uid: UUID, request: Fork):
         raise HTTPException(404, "Checkpoint not found") from exc
 
 
-def evidence(uid: UUID):
+def evidence_checkpoint(uid: UUID):
     try:
         with Store(DSN, readonly=True) as db:
             config, state = db.load(str(uid))
             if "experiment" not in config:
                 raise KeyError(uid)
-            if state["decisions"] > 50000:
-                raise HTTPException(
-                    413, "Use the streaming CLI export for runs over 50000 decisions"
-                )
-            return (
-                config,
-                state,
-                [e for e in db.events(str(uid)) if e["tick"] <= state["tick"]],
-            )
+            return config, state
     except KeyError as exc:
         raise HTTPException(404, "Unknown run") from exc
 
@@ -436,26 +471,50 @@ def evidence(uid: UUID):
 def metrics(uid: UUID):
     from genesis import report
 
-    _, state, events = evidence(uid)
-    return report.metrics(state, events)
+    _, state = evidence_checkpoint(uid)
+    with Store(DSN, readonly=True) as db:
+        return report.metrics(
+            state, db.events(str(uid), through=state["tick"], compact=True)
+        )
 
 
 @router.get("/api/runs/{uid}/export/{kind}")
 def download(uid: UUID, kind: Literal["json", "csv", "markdown"]):
-    from fastapi.responses import Response
+    import json
+    from itertools import batched
+
+    from fastapi.responses import StreamingResponse
 
     from genesis import report
 
-    config, state, events = evidence(uid)
-    if kind == "json":
-        text = report.json_export(str(uid), config, state, events)
-    elif kind == "csv":
-        text = report.csv_events(events)
-    else:
-        text = report.markdown(str(uid), config, state, events)
+    config, state = evidence_checkpoint(uid)
+
+    def stream():
+        # Pin all reads to one committed prefix even while the worker advances.
+        with Store(DSN, readonly=True) as db:
+            events = db.events(str(uid), through=state["tick"], compact=kind != "json")
+            if kind == "markdown":
+                yield report.markdown(str(uid), config, state, events)
+            elif kind == "csv":
+                shared = bool(state.get("atlas"))
+                yield report.csv_events([], shared=shared)
+                for batch in batched(events, 256):
+                    yield report.csv_events(list(batch), shared=shared, header=False)
+            else:
+                yield (
+                    json.dumps(
+                        {"id": str(uid), "config": config, "state": state},
+                        allow_nan=False,
+                    )[:-1]
+                    + ',"events":['
+                )
+                for i, batch in enumerate(batched(events, 64)):
+                    yield ("," if i else "") + json.dumps(batch, allow_nan=False)[1:-1]
+                yield "]}"
+
     ext = "md" if kind == "markdown" else kind
-    return Response(
-        text,
+    return StreamingResponse(
+        stream(),
         media_type={
             "json": "application/json",
             "csv": "text/csv",
