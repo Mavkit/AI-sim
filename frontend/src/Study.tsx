@@ -5,6 +5,7 @@ export type Studies = Record<string, [string, Record<string, number>]>
 type Arm = {
   name: string
   seconds: number
+  timing_samples?: number
   assignments: Record<string, string>
   versions: Record<string, string>
 }
@@ -285,6 +286,12 @@ export default function Study({
                 <summary>
                   {arm.name} · ~{Math.ceil(arm.seconds / 60)} min
                 </summary>
+                <small>
+                  {arm.timing_samples
+                    ? arm.timing_samples +
+                      ' prior study calls with matching settings'
+                    : 'Based on benchmark probes. Full prompts and model switching may take substantially longer.'}
+                </small>
                 {Object.entries(arm.assignments)
                   .sort()
                   .map(([actor, model]) => (

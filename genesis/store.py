@@ -157,6 +157,51 @@ class Store:
             for (event,) in cursor:
                 yield event
 
+    def study_timings(self, config: Experiment, version: dict) -> list[int]:
+        """Bound timing samples to recent matched local worlds. Skip copied branch prefixes."""
+        from collections import Counter
+
+        fields = (
+            "study",
+            "language",
+            "context_limit",
+            "concurrency",
+            "reasoning",
+            "keep_alive_seconds",
+            "model_digests",
+            "decision_interval",
+            "population",
+            "observer_model",
+        )
+        match = config.model_dump(include=set(fields))
+        candidates = self._db.execute(
+            """
+            SELECT id,config->'experiment'->'assignments'
+              FROM genesis_runs
+             WHERE config->'experiment' @> %s AND config->'version'=%s
+               AND NOT config ? 'parent' AND latest_tick>0
+             ORDER BY created_at DESC LIMIT 10
+        """,
+            (Jsonb(match), Jsonb(version)),
+        ).fetchall()
+        distribution = Counter(config.assignments.values())
+        samples = []
+        for run, assignments in candidates:
+            if not assignments or Counter(assignments.values()) != distribution:
+                continue
+            rows = self._db.execute(
+                """
+                SELECT payload->'usage'->'latency_ms'
+                  FROM genesis_events WHERE run_id=%s AND payload->>'source'='model'
+                 ORDER BY tick DESC,ordinal DESC LIMIT 500
+            """,
+                (run,),
+            )
+            samples.extend(ms for (ms,) in rows if type(ms) is int and ms > 0)
+            if len(samples) >= 500:
+                break
+        return samples[:500]
+
     def recent(self) -> list[dict]:
         rows = self._db.execute("""
             SELECT r.id::text,r.latest_tick,
