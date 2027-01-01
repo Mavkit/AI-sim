@@ -4,14 +4,30 @@ import argparse
 import json
 import os
 import sys
+from copy import copy
 from pathlib import Path
 from time import time
 
 import psycopg
 from pydantic import ValidationError
 
+from . import choice_review, ecology, generations
 from .coordination import exclusive_inference
-from .engine import advance, exhausted, provider_failed
+from .engine import (
+    AidProposal,
+    AidReply,
+    CivicProposal,
+    EcologyProposal,
+    LearningProposal,
+    LegacyProposal,
+    LegacyReply,
+    ReplyProposal,
+    ResourceProposal,
+    ScarcityProposal,
+    advance,
+    exhausted,
+    provider_failed,
+)
 from .gateway import OPTIONS, PROMPT_VERSION, GatewayError, Ollama, study_prompt
 from .scheduler import Scheduler
 from .store import Store
@@ -62,9 +78,15 @@ class LocalModels:
 
         if config.study:
             for model in self.models.values():
+                if config.study == ecology.LEGACY:
+                    model.recover_context = True
                 model.keep_alive = config.keep_alive_seconds
-                model.options["num_ctx"] = config.context_limit
-                model.system_prompt = study_prompt(config.language)
+                model.options["num_ctx"] = self.scheduler.context_window
+                # 006E may include reflection, work and multiple remarks together.
+                # Keep historical versions and cached answers intact on resume.
+                if config.study in generations.DIALOGUE_STUDIES:
+                    model.options["num_predict"] = 512
+                model.system_prompt = study_prompt(config.language, config.study)
                 if config.reasoning != "off":
                     model.think = config.reasoning
 
@@ -91,9 +113,14 @@ class LocalModels:
         with exclusive_inference():
             return self._request(context, schema)
 
-    def _request(self, context: dict, schema: dict) -> tuple[str, dict]:
+    def _request(
+        self, context: dict, schema: dict, *, recovery=None
+    ) -> tuple[str, dict]:
         name = self.config.model_for(context["id"])
         model = self.models[name]
+        if recovery:
+            model = copy(model)
+            model.options = {**model.options, **recovery}
         reserve = getattr(model, "reserve_micros", 0)
         if reserve:
             if not self.ledger:
@@ -105,7 +132,38 @@ class LocalModels:
                 error.cost_micros = 0
                 raise error
         try:
-            response, usage = model.decide(context, schema)
+            if self.config.study in ecology.EXPLICIT_STUDIES and "reply_to" in context:
+                response, usage = choice_review.review(
+                    model.decide,
+                    context,
+                    schema,
+                    LegacyReply
+                    if self.config.study == ecology.LEGACY
+                    else AidReply
+                    if self.config.study in ecology.AID_STUDIES
+                    else ReplyProposal,
+                )
+            elif self.config.study in ecology.GUIDED and "resource_choices" in context:
+                response, usage = choice_review.review(
+                    model.decide,
+                    context,
+                    schema,
+                    LegacyProposal
+                    if self.config.study == ecology.LEGACY
+                    else CivicProposal
+                    if self.config.study in ecology.CIVIC_STUDIES
+                    else AidProposal
+                    if self.config.study in ecology.AID_STUDIES
+                    else ResourceProposal
+                    if self.config.study in ecology.EXPLICIT_STUDIES
+                    else ScarcityProposal
+                    if self.config.study in ecology.SCARCITY_STUDIES
+                    else LearningProposal
+                    if self.config.study in ecology.LEARNERS
+                    else EcologyProposal,
+                )
+            else:
+                response, usage = model.decide(context, schema)
         except GatewayError as exc:
             if reserve and exc.cost_micros is not None:
                 db.release_unused(run, reserve - exc.cost_micros)
@@ -113,6 +171,12 @@ class LocalModels:
             raise
         if reserve:
             db.release_unused(run, reserve - usage["cost_micros"])
+        if self.config.study in generations.DIALOGUE_STUDIES:
+            usage = {
+                **usage,
+                "num_predict": model.options["num_predict"],
+                "num_ctx": model.options["num_ctx"],
+            }
         return response, {**usage, "model": name}
 
 

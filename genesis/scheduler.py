@@ -1,6 +1,7 @@
 """Native study inference. The engine alone schedules and settles agent actions."""
 
 import json
+import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
@@ -10,6 +11,7 @@ from time import sleep, time
 
 import httpx
 
+from . import ecology, generations
 from .coordination import exclusive_inference
 from .gateway import PROMPT_VERSION, GatewayError
 from .world import Experiment
@@ -115,6 +117,11 @@ def check_observer(name: str, digest: str, memory_limit_gib: int | None):
 class Scheduler:
     def __init__(self, config: Experiment, run_id: str | None):
         self.config = config
+        # Long 006E histories need room for both the observation and response.
+        # Do not expand the reservation on a token-budgeted run.
+        self.context_window = config.context_limit
+        if config.study in generations.DIALOGUE_STUDIES and config.max_tokens is None:
+            self.context_window = max(self.context_window, 6144)
         self.names = {
             config.assignments.get(f"a{i + 1:03}", config.model)
             for i in range(config.population)
@@ -155,7 +162,7 @@ class Scheduler:
             raise RuntimeError("Swap increased by at least 1 GiB during inference.")
         return inventory
 
-    def _capacity(self, name: str, host, loaded):
+    def _capacity(self, name: str, host, loaded, window=None):
         inventory = self._check(host, loaded)
         config = self.config
         return _capacity(
@@ -164,8 +171,8 @@ class Scheduler:
             loaded,
             inventory,
             config.memory_limit_gib,
-            config.context_limit,
-            config.concurrency,
+            window or self.context_window,
+            1 if window else config.concurrency,
             self.peaks.get(name, 0),
         )
 
@@ -221,8 +228,32 @@ class Scheduler:
         loaded = _resident()
         inventory = self._check(_inventory(), loaded)
 
+        civic = config.study in ecology.CIVIC_STUDIES and config.max_tokens is None
+        boosts = {}
+
         def invoke(i):
             try:
+                if i in boosts:
+                    # This request is alone in its wave. Keep the admitted base
+                    # context if there is no room for a larger one.
+                    window = self.context_window
+                    host = _inventory()
+                    for candidate in (12288, 8192):
+                        if candidate <= window or (candidate > 8192 and boosts[i] == 1):
+                            continue
+                        try:
+                            self._capacity(name, host, loaded, candidate)
+                        except CapacityError:
+                            continue
+                        window = candidate
+                        break
+                    return decide(
+                        *requests[i],
+                        recovery={
+                            "num_ctx": window,
+                            "num_predict": 512 * (1 + boosts[i]),
+                        },
+                    )
                 return decide(*requests[i])
             except GatewayError as exc:
                 return exc
@@ -244,6 +275,9 @@ class Scheduler:
                 loaded = _resident()
             self.previous = name
             indices = groups[name]
+            # Retry only missing decisions after the other calls for this
+            # model. Each wave still checks cancellation, deadline and capacity.
+            retries = {}
             while indices:
                 if self.cancelled and self.cancelled():
                     raise RuntimeError(
@@ -256,6 +290,10 @@ class Scheduler:
                 # Warm up serially, then size parallel waves from the measured footprint.
                 if name not in loaded:
                     width = 1
+                for offset, index in enumerate(indices[:width]):
+                    if index in boosts:
+                        width = max(1, offset)
+                        break
                 wave, indices = indices[:width], indices[width:]
                 if len(wave) == 1:
                     answers = [invoke(wave[0])]
@@ -273,6 +311,24 @@ class Scheduler:
                         failures[str(index)] = failures.get(str(index), 0) + max(
                             1, answer.attempts
                         )
+                        if config.study in generations.DIALOGUE_STUDIES:
+                            logging.getLogger(__name__).warning(
+                                "%s hour %s actor %s model %s failed after %s ms: %s",
+                                config.study,
+                                requests[index][0]["hour"],
+                                requests[index][0]["id"],
+                                name,
+                                answer.latency_ms,
+                                answer,
+                            )
+                            retryable = answer.attempts == 1 or (
+                                civic and answer.attempts == 2
+                            )
+                            if retries.get(index, 0) < 2 and retryable:
+                                if civic and answer.truncated:
+                                    boosts[index] = boosts.get(index, 0) + 1
+                                retries[index] = retries.get(index, 0) + 1
+                                indices.append(index)
                         results[index] = answer
                         continue
                     raw, usage = answer

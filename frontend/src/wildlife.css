@@ -1,0 +1,227 @@
+.world-land .wildlife {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.wildlife g > g {
+  pointer-events: visiblePainted;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wild-boar,
+  .wild-deer,
+  .wild-rabbit,
+  .wild-bird {
+    animation: patrol 10s linear infinite;
+  }
+  .wild-deer {
+    animation-duration: 16s;
+  }
+  .wild-rabbit {
+    animation-duration: 6s;
+  }
+  .wild-bird {
+    animation: soaring 14s ease-in-out infinite alternate;
+  }
+  .wild-wing {
+    animation: flap 0.65s ease-in-out infinite alternate;
+  }
+  .wild-legs path {
+    animation: trot 0.34s ease infinite alternate;
+  }
+  .wild-legs path + path {
+    animation-direction: alternate-reverse;
+  }
+  .wild-pinch {
+    animation: pinch 1.1s ease-in-out infinite alternate;
+  }
+  .wild-sniff {
+    animation: root-around 2s ease-in-out infinite;
+  }
+  .wild-hop {
+    animation: hop 1s ease-in-out infinite;
+  }
+  .wild-crab {
+    animation: scuttle 4s ease-in-out infinite alternate;
+  }
+  .wild-leap {
+    animation: leap 5s ease-in-out infinite;
+  }
+  .wild-ripple {
+    animation: ripples 5s ease-out infinite;
+  }
+  .wild-rain {
+    animation: drizzle 0.8s linear infinite;
+  }
+  .wildlife * {
+    animation-delay: var(--phase, 0s);
+  }
+  .paused .wildlife * {
+    animation-play-state: paused;
+  }
+  .world
+    .islander
+    :is(.hunt, .fish, .collect, .plant, .tend, .reap, .tame)
+    .torso {
+    animation: bend 0.5s alternate infinite;
+    transform-origin: 20px 34px;
+  }
+  .world .paused .islander .torso {
+    animation-play-state: paused;
+  }
+}
+@keyframes patrol {
+  0%,
+  100% {
+    transform: translateX(-21px) scaleX(1);
+  }
+  36%,
+  48% {
+    transform: translateX(21px) scaleX(1);
+  }
+  50% {
+    transform: translateX(21px) scaleX(-1);
+  }
+  86%,
+  98% {
+    transform: translateX(-21px) scaleX(-1);
+  }
+}
+@keyframes trot {
+  from {
+    transform: skewX(-18deg);
+  }
+  to {
+    transform: skewX(18deg);
+  }
+}
+@keyframes root-around {
+  55%,
+  75% {
+    transform: rotate(15deg);
+  }
+}
+@keyframes pinch {
+  to {
+    transform: scaleY(1.22);
+  }
+}
+@keyframes hop {
+  30% {
+    transform: translateY(-8px) rotate(-8deg);
+  }
+  65% {
+    transform: translateY(0);
+  }
+}
+@keyframes scuttle {
+  0%,
+  25% {
+    transform: translateX(-13px);
+  }
+  70%,
+  100% {
+    transform: translateX(12px);
+  }
+}
+@keyframes soaring {
+  from {
+    transform: translate(-55px, 14px);
+  }
+  to {
+    transform: translate(54px, -20px);
+  }
+}
+@keyframes flap {
+  to {
+    transform: scaleY(-0.45);
+  }
+}
+@keyframes leap {
+  0%,
+  55%,
+  100% {
+    opacity: 0;
+    transform: translate(-12px, 1px) rotate(-50deg);
+  }
+  58% {
+    opacity: 1;
+  }
+  72% {
+    transform: translateY(-15px);
+  }
+  85% {
+    opacity: 1;
+  }
+  88%,
+  99% {
+    opacity: 0;
+    transform: translate(12px, 1px) rotate(50deg);
+  }
+}
+@keyframes ripples {
+  0%,
+  88% {
+    opacity: 0.8;
+    transform: scale(0.45);
+  }
+  55%,
+  87%,
+  100% {
+    opacity: 0;
+    transform: scale(1.4);
+  }
+}
+@keyframes drizzle {
+  from {
+    opacity: 0;
+  }
+  40% {
+    opacity: 0.7;
+  }
+  to {
+    opacity: 0;
+    transform: translate(-14px, 29px);
+  }
+}
+.wild-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding: 0 16px 12px;
+  font-size: 13px;
+  color: #c0d3dd;
+}
+.wild-strip button {
+  padding: 5px 10px;
+  min-height: 30px;
+}
+.wild-strip button[aria-pressed='true'] {
+  background: #17453e;
+  color: #a5ffe1;
+  border-color: #418677;
+}
+.wild-strip strong,
+.wild-strip b {
+  color: #fff;
+}
+.wild-strip small {
+  color: #a7c0d2;
+}
+.wild-action {
+  position: absolute;
+  z-index: 6;
+  transform: translate(-50%, calc(-100% - 17px));
+  background: #fff8df;
+  color: #203436;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 5px 8px;
+  white-space: nowrap;
+  border-radius: 9px;
+  box-shadow: 0 2px 8px #15323955;
+  pointer-events: none;
+}

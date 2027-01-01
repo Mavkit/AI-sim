@@ -33,6 +33,7 @@ app.include_router(trials.router)
 
 
 class Command(Record):
+    template: trials.Template = "island"
     name: str = Field(default="", max_length=100)
     agent: str | None = None
     agents: list[str] | None = Field(default=None, min_length=1, max_length=100)
@@ -64,13 +65,28 @@ async def local(request: Request, call_next):
 
 
 def settings() -> dict:
-    if SETTINGS.exists():
-        return json.loads(SETTINGS.read_text())
-    return {
-        "default_model": BASE.model,
-        "assignments": BASE.assignments.copy(),
-        "benchmarks": {},
-    }
+    data = (
+        json.loads(SETTINGS.read_text())
+        if SETTINGS.exists()
+        else {
+            "default_model": BASE.model,
+            "assignments": BASE.assignments.copy(),
+            "benchmarks": {},
+        }
+    )
+    # The original top-level settings remain the Island quick-start profile.
+    profiles = data.setdefault("scenario_models", {})
+    for key, spec in trials.TEMPLATES.items():
+        if key != "island" and key not in profiles:
+            profiles[key] = {
+                "default_model": data["default_model"],
+                "assignments": {
+                    k: v
+                    for k, v in data["assignments"].items()
+                    if k in ASSIGNMENT_SLOTS[: spec.population]
+                },
+            }
+    return data
 
 
 def save(data: dict) -> None:
@@ -91,6 +107,10 @@ def status():
     return {
         **host,
         **data,
+        "scenarios": {
+            key: {"name": spec.name, "population": spec.population}
+            for key, spec in trials.TEMPLATES.items()
+        },
         "agents": AGENTS,
         "recommended": choices["balanced"],
         "recommendations": choices,
@@ -185,8 +205,9 @@ def run_hour(data: dict) -> str:
         run = db.create(
             {"experiment": config.model_dump(), "version": VERSION}, world.model_dump()
         )
-        world, events = advance(world, config, LocalModels(config))
-        db.commit(run, world.tick, world.model_dump(), events)
+        with trials.spectator(run) as publish:
+            world, events = advance(world, config, LocalModels(config), publish)
+            db.commit(run, world.tick, world.model_dump(), events)
         errors = sum(e["outcome"] == "provider_error" for e in events)
         accepted = sum(e["outcome"] == "accepted" for e in events)
         return (
@@ -249,20 +270,43 @@ def work(action: str, command: Command):
                 if imports.installed_digest(name) != digest:
                     raise RuntimeError("Model changed during the benchmark.")
                 data["benchmarks"][name] = {**scores, "digest": digest}
-            elif command.agent or command.agents:
-                for agent in command.agents or [command.agent]:
-                    if name == data["default_model"]:
-                        data["assignments"].pop(agent, None)
-                    else:
-                        data["assignments"][agent] = name
             else:
-                data.update(default_model=name, assignments={})
+                profile = data["scenario_models"].get(command.template, data)
+                agents = command.agents or ([command.agent] if command.agent else [])
+                if not agents:
+                    profile.update(default_model=name, assignments={})
+                for agent in agents:
+                    if name == profile["default_model"]:
+                        profile["assignments"].pop(agent, None)
+                    else:
+                        profile["assignments"][agent] = name
             save(data)
         job = {**job, "status": result, "busy": False}
     except (RuntimeError, ValueError) as exc:
         job = {**job, "status": "Failed", "error": str(exc), "busy": False}
     except Exception as exc:  # noqa: BLE001 - isolate background job and release lock
         job = {**job, "status": "Failed", "error": type(exc).__name__, "busy": False}
+    finally:
+        lock.release()
+
+
+@app.post("/api/study-models")
+def save_study_models(body: studies.Study):
+    if not lock.acquire(False):
+        raise HTTPException(409, "Operation in progress")
+    try:
+        data = settings()
+        rows = (
+            [(model, body.inhabitants) for model in body.islands]
+            if body.islands
+            else list((body.groups or studies.TEMPLATES[body.template][1]).items())
+        )
+        data.setdefault("study_models", {})[body.template] = {
+            "rows": rows,
+            "observer": body.observer_model or "",
+        }
+        save(data)
+        return {"ok": True}
     finally:
         lock.release()
 
@@ -287,9 +331,12 @@ def command(
     global job
     if body.agent is not None and body.agents is not None:
         raise HTTPException(422, "Select either one agent or a group")
-    if (body.agent is not None and body.agent not in ASSIGNMENT_SLOTS) or set(
+    slots = ASSIGNMENT_SLOTS
+    if body.template != "island":
+        slots = slots[: trials.TEMPLATES[body.template].population]
+    if (body.agent is not None and body.agent not in slots) or set(
         body.agents or []
-    ) - set(ASSIGNMENT_SLOTS):
+    ) - set(slots):
         raise HTTPException(422, "Unknown agent")
     if action in ("import", "pull", "delete", "benchmark", "assign") and not body.name:
         raise HTTPException(422, "Select a model")

@@ -247,3 +247,33 @@ it('shows independent benchmark status for the three international designs', asy
   }
   expect(post).not.toHaveBeenCalled()
 })
+
+it('loads the selected experiment and applies only to that scenario', async () => {
+  const post = await dashboard({
+    models: [local, other],
+    scenarios: {
+      island: { name: 'Island', population: 2 },
+      mars: { name: 'Mars', population: 1 },
+    },
+    scenario_models: { mars: { default_model: 'beta', assignments: {} } },
+  })
+  fireEvent.change(screen.getByLabelText('Experiment'), {
+    target: { value: 'mars' },
+  })
+  expect(
+    (screen.getByLabelText(/Local model/) as HTMLSelectElement).value,
+  ).toBe('beta')
+  expect(screen.queryByRole('option', { name: 'Sam' })).toBeNull()
+  fireEvent.change(screen.getByLabelText(/Local model/), {
+    target: { value: 'alpha' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Apply model' }))
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/api/assign',
+      expect.objectContaining({
+        body: JSON.stringify({ name: 'alpha', template: 'mars' }),
+      }),
+    ),
+  )
+})

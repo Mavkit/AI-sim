@@ -92,6 +92,15 @@ const events = [
       resource: 'food',
       summary: 'Collect berries',
     },
+    resource_action: 'gather_food',
+    verified_result: { ended_at: 'beach', harvested: { food: 3 } },
+    usage: {
+      choice_review: {
+        choice: 'collect sand',
+        summary: 'Gather food',
+        reason: 'Collect sand yields sand.',
+      },
+    },
     location: 'beach',
   },
 ]
@@ -124,6 +133,13 @@ async function open() {
 }
 it('distinguishes direct observations and reported speech from the decision timeline', async () => {
   await open()
+  expect(screen.getByText(/Selected · gather_food/)).toBeTruthy()
+  expect(
+    screen.getByText(/Recorded result · beach · harvested 3 food/),
+  ).toBeTruthy()
+  expect(
+    screen.getByText(/Reconsidered.*Gather food.*yields sand/),
+  ).toBeTruthy()
   expect(screen.queryByText('Private thought')).toBeNull()
   fireEvent.click(screen.getByText('Memory'))
   expect(screen.getByText('Check the forest')).toBeDefined()
@@ -436,4 +452,54 @@ it('shows local votes and escrow, agent commitments and automatic deadlines', as
     panel.getByText(/Workers council · contribute · 1 water/),
   ).toBeDefined()
   expect(panel.queryByText(/disburse/)).toBeNull()
+})
+
+it('opts into live island turns, pauses playback and replays only accepted actions', async () => {
+  const move = {
+    ...message,
+    tick: 8,
+    actor: 'a001',
+    location: 'beach',
+    proposal: { action: 'move', target: 'forest' },
+  }
+  const island = {
+    ...state,
+    sites: {
+      ...state.sites,
+      fields: { stock: {}, routes: [] },
+      spring: { stock: {}, routes: [] },
+    },
+  }
+  const read = vi.fn(async (url: string) =>
+    Response.json(
+      url === '/api/runs'
+        ? runs
+        : url.endsWith('/turns')
+          ? [move]
+          : { state: island, events: events.slice(0, 2) },
+    ),
+  )
+  vi.stubGlobal('fetch', read)
+  render(<Inspector />)
+  fireEvent.click(screen.getByText('Inspect runs'))
+  const watch = await screen.findByText('Watch island')
+  expect(read).not.toHaveBeenCalledWith(
+    '/api/runs/first/turns',
+    expect.anything(),
+  )
+  fireEvent.click(watch)
+  const viewer = within(
+    screen.getByRole('region', { name: 'Island spectator' }),
+  )
+  fireEvent.click(await viewer.findByRole('button', { name: 'Ari at forest' }))
+  fireEvent.click(viewer.getByLabelText('Pause viewer'))
+  expect(viewer.getByText('Viewer paused')).toBeDefined()
+  fireEvent.click(viewer.getByRole('button', { name: 'Replay' }))
+  expect(viewer.getByRole('button', { name: 'Ari at beach' })).toBeDefined()
+  expect(await viewer.findByText('“Wood nearby”')).toBeDefined()
+  expect(viewer.queryByText(/Rejected/)).toBeNull()
+  fireEvent.click(viewer.getByText('Latest'))
+  expect(viewer.getByRole('button', { name: 'Ari at forest' })).toBeDefined()
+  fireEvent.click(screen.getByText('Return to site map'))
+  expect(screen.queryByRole('region', { name: 'Island spectator' })).toBeNull()
 })

@@ -1,12 +1,31 @@
 """Experiment 006. The atlas is private engine state, never a model observation."""
 
+import re
+from copy import deepcopy
 from math import ceil
 from random import Random
 
+from . import (
+    agency,
+    aid,
+    civic,
+    coastal,
+    community,
+    dialogue,
+    ecology,
+    generations,
+    kinship,
+    learning,
+    scarcity,
+    survival,
+    writing,
+)
 from .world import Geography, Site
 
 TERRAIN = ("beach", "forest", "river", "fields", "lake", "mountain")
 ARGS = {
+    **writing.ARGS,
+    **ecology.ARGS,
     "idea": {"title", "message"},
     "design": {"title", "target", "message"},
     "revise": {"title", "target", "message"},
@@ -72,8 +91,39 @@ def generate(request, arm):
                 },
             }
     return {
-        "study": "archipelago-v2/006",
-        "hypothesis": "Observe independent development in a shared environment.",
+        "study": generations.STUDIES.get(
+            request.template,
+            survival.DESIGN
+            if request.template == "006C"
+            else community.DESIGN
+            if request.template == "006B"
+            else "archipelago-v2/006",
+        ),
+        "hypothesis": "How do local losses, attraction and hopes for future generations affect voluntary partnerships, parenthood and knowledge sharing?"
+        if request.template == "006N"
+        else "What institutions, customs, diplomacy, exchange or conflicts emerge when communities can govern themselves?"
+        if request.template == "006M"
+        else "How do mixed models, visible distress, social memory and voluntary aid affect community survival?"
+        if request.template == "006L"
+        else "How do personal relationships, family preferences, action feedback, resource choices and coastal opportunities affect cooperation, generations and discovery?"
+        if request.template == "006K"
+        else "Can self-directed invention and shared infrastructure sustain communities under resource pressure?"
+        if request.template == "006J"
+        else "How do individual learning and voluntary material sharing affect cooperation and development?"
+        if request.template == "006I"
+        else "How does replacing half of Island E’s Gemma founders with Granite affect cooperation and survival?"
+        if request.template == "006H"
+        else "How do living ecosystems, seasonal scarcity and unequal resources affect survival, trade and development?"
+        if request.template == "006G"
+        else "How do personal goals, survival awareness, experience and slower aging affect development?"
+        if request.template == "006F"
+        else "How do accelerated generations, family care, inheritance and risky disputes change survival and cooperation?"
+        if request.template in generations.STUDIES
+        else "How do limited renewable stocks and survival pressure affect cooperation, well-being and mortality?"
+        if request.template == "006C"
+        else "How do voluntary conversation, personal ambitions and shared projects affect social ties, invention and travel relative to 006?"
+        if request.template == "006B"
+        else "Observe independent development in a shared environment.",
         "sites": sites,
         "origins": origins,
         "placements": {a: starts[c] for a, c in origins.items()},
@@ -122,25 +172,88 @@ def initialize(w, c):
         },
     }
 
-    if c.study == "archipelago-v2/006":
+    if c.study in {community.DESIGN, survival.DESIGN, *generations.STUDIES.values()}:
+        w.atlas["community"] = {}
+        for i, key in enumerate(sorted(w.agents)):
+            community.introduce(w, key, i % size)
+    if c.study in generations.STUDIES.values():
+        generations.initialize(w)
+        if c.study in generations.AGENCY_STUDIES:
+            w.atlas["generations"]["year_hours"] = agency.YEAR
+            w.atlas["agency"] = {}
+            writing.initialize(w)
+            for key in sorted(w.agents):
+                agency.introduce(w, key)
+        if c.study in generations.DIALOGUE_STUDIES:
+            w.atlas["dialogue"] = {}
+            for key in sorted(w.agents):
+                dialogue.introduce(w, key)
+    if c.study in {survival.DESIGN, *generations.STUDIES.values()}:
+        survival.initialize(w, c)
+    if c.study in ecology.GUIDED:
+        # Descendant IDs map back to founder slots via Experiment.model_for.
+        w.atlas["founder_models"] = c.assignments.copy()
+    if c.study in ecology.LEARNERS:
+        w.atlas["learning"] = {}
+    if c.study in ecology.STUDIES:
+        ecology.initialize(w)
+    if c.study in ecology.SCARCITY_STUDIES:
+        scarcity.initialize(w)
+    if c.study in ecology.CIVIC_STUDIES:
+        civic.initialize(w)
+    if c.study == ecology.LEGACY:
+        w.atlas["continuity"] = {}
+    if c.study in ecology.AID_STUDIES:
+        w.atlas["aid"] = {"people": {}, "open": [], "losses": {}, "counts": {}}
+    if c.study in ecology.EXPLICIT_STUDIES:
+        w.atlas["explicit_resources"] = True
+        coastal.initialize(w)
+        for k in sorted(w.agents):
+            kinship.introduce(w, k)
+    if c.study in {
+        "archipelago-v2/006",
+        community.DESIGN,
+        survival.DESIGN,
+        *generations.STUDIES.values(),
+    }:
         w.atlas["protocol"] = 2
         w.atlas["method_offers"] = {}
         w.atlas["next_round_size"] = c.population
 
 
+def year_hours(a):
+    return (
+        a["generations"]["year_hours"]
+        if "generations" in a
+        else 24 * a["rules"]["aging_days"]
+    )
+
+
 def reserve_round(w, config):
     """Reserve the next scheduled hour before birthdays or arrivals can expand it."""
     a = w.atlas
+    if "civic" in a:
+        civic.sync(w)
+    if "aid" in a:
+        aid.close(w)
+    if "survival" in a:
+        survival.finish(w)
+    if "ecology" in a and w.tick % 24 == 0:
+        ecology.snapshot(w)
     if a.get("protocol") != 2:
         return
     tick = w.tick + 1
-    if w.tick % config.decision_interval:
+    if w.tick % config.decision_interval and "community" not in a:
         a["next_round_size"] = 0
         return
-    year = 24 * a["rules"]["aging_days"]
+    year = year_hours(a)
     count = 0
     for k, person in w.agents.items():
         if k in a["deaths"] or a["passages"].get(k, {}).get("arrival", 0) > tick:
+            continue
+        if a.get("explicit_resources") and a["survival"]["people"][k]["sleep"] > 1:
+            continue
+        if w.tick % config.decision_interval and not community.replies(w, k, tick):
             continue
         birthday = (tick - a["births"].get(k, {}).get("hour", 0)) % year == 0
         if 18 <= person.age + int(birthday) < a["rules"]["lifespan"]:
@@ -173,7 +286,14 @@ def observe(w, k, peers):
         i: p
         for i, p in a["projects"].items()
         if p["owner"] == k
-        or (p["owner"] in peers and p["location"] == loc and p["stage"] == "proposed")
+        or (
+            p["owner"] in peers
+            and p["location"] == loc
+            and (
+                p["stage"] == "proposed"
+                or ("learning" in a and p["stage"] == "validated")
+            )
+        )
     }
     modern = a.get("protocol") == 2
     if modern:
@@ -192,6 +312,8 @@ def observe(w, k, peers):
                 ordered[5 + w.agents[k].turns % (len(ordered) - 5)]
             ]
         projects = {i: projects[i] for i in ordered}
+        if "learning" in a:
+            projects = deepcopy(projects)
     return {
         "climate": a["rules"]["climate"],
         "terrain": loc.split("_")[0],
@@ -217,11 +339,83 @@ def observe(w, k, peers):
     }
 
 
+def guide_designs(local, rules):
+    """006E projects use the registry for both the observation and decoder."""
+    local["design_targets"] = sorted(rules["capabilities"])
+    local["research"] = (
+        "Design: choose target exactly from design_targets, supply a title and a test plan in message. "
+        "Use idea for unsupported concepts. For test, assist, revise or produce, target the project ID. "
+        "Test or assist at its site. Each attempt and production spend the listed materials. "
+        "Revise a failed project. Produce a validated one. Teach or offer a learned method by title."
+    )
+    if "water transport" in rules["capabilities"]:
+        spec = requirement(rules, "water transport")
+        distance, cost = crossing(rules, local["artifacts"])
+        local["boat"] = {
+            "design_target": "water transport",
+            "testing_effort": spec["effort"],
+            "testing_skill": spec.get("skill"),
+            "materials_per_test_or_production": spec["materials"],
+            "travel": "After producing a boat, travel east or west from a beach.",
+            "hours": distance,
+            "food_and_water_each": cost,
+        }
+
+
+def design_target(target, title, allowed):
+    """Normalize alternate spellings without overriding valid custom capabilities."""
+    key = target.lower()
+    if key in allowed:
+        return key
+    key = " ".join(key.replace("_", " ").replace("-", " ").split())
+    if key in allowed:
+        return key
+    alias = ALIASES.get(key, key)
+    if alias in allowed:
+        return alias
+    if "water transport" in allowed:
+        if key in {
+            "boats",
+            "rafts",
+            "canoe",
+            "sailboat",
+            "ship",
+            "boatbuilding",
+            "boat building",
+            "watercraft",
+            "sea travel",
+            "water transport design",
+        }:
+            return "water transport"
+        # A placeholder alone carries no evidence of a boat.
+        if key in {
+            "test",
+            "coastal exploration",
+            "site",
+            "design",
+            "unknown",
+        } and re.search(
+            r"\b(?:water[ _-]+transport(?:ation)?|boats?|rafts?|canoes?|sailboats?|watercraft)\b",
+            title,
+            re.IGNORECASE,
+        ):
+            return "water transport"
+    return target
+
+
+def crossing(rules, items):
+    distance = rules["distance"] * (2 if rules["climate"] == "rough" else 1)
+    return distance, ceil(distance / (24 if "preservation" in items else 12))
+
+
 def choices(context):
     local = context["local"]
     peers = context["peers"]
     yield "idea", {"title": None, "message": None}
-    yield "design", {"title": None, "target": None, "message": None}
+    yield (
+        "design",
+        {"title": None, "target": local.get("design_targets"), "message": None},
+    )
     for i, p in local["projects"].items():
         own = p["owner"] == context["id"]
         if local.get("revision"):
@@ -258,11 +452,15 @@ def choices(context):
         )
     if "water transport" in local["artifacts"] and local["terrain"] == "beach":
         yield "travel", {"target": ["east", "west"]}
-    if "agriculture" in local["artifacts"] and local["terrain"] == "fields":
+    if (
+        "ecology" not in context
+        and "agriculture" in local["artifacts"]
+        and local["terrain"] == "fields"
+    ):
         yield "cultivate", {}
     yield "settle", {}
     yield "share_map", {"target": list(peers)}
-    yield "dispute", {"target": list(peers)}
+    yield "dispute", {"target": context.get("family", {}).get("adults", list(peers))}
     for action in ("contest", "yield_claim"):
         yield action, {"target": local["disputes"]}
     if local["growth"]:
@@ -273,6 +471,7 @@ def choices(context):
                     i
                     for i in peers
                     if "family" in context["pacts"]["active"].get(i, {})
+                    and i in context.get("family", {}).get("partners", peers)
                 ]
             },
         )
@@ -281,6 +480,8 @@ def choices(context):
 def sight(w, k, event):
     a = w.atlas
     loc = w.agents[k].location
+    if "generations" in a:
+        generations.collect(w, k)
     if loc not in a["visited"][k]:
         a["visited"][k].append(loc)
         event["discovered"] = loc
@@ -299,6 +500,10 @@ def sight(w, k, event):
 
 
 def act(w, k, p, e):
+    if p.action in ecology.ARGS or (p.action == "cultivate" and "ecology" in w.atlas):
+        return ecology.act(w, k, p, e)
+    if p.action in writing.ARGS:
+        return writing.act(w, k, p, e)
     a = w.atlas
     g = a["rules"]
     person = w.agents[k]
@@ -312,6 +517,11 @@ def act(w, k, p, e):
     modern = a.get("protocol") == 2
     if verb in ("idea", "design", "revise"):
         fn = (t or "").lower()
+        if "scarcity" in a and verb in ("idea", "design"):
+            fn = scarcity.identify(fn, p.title, p.message)
+            if fn in g["capabilities"]:
+                e["interpreted_as"] = fn
+                verb = "design"
         if verb == "revise":
             prev = projects.get(t)
             if (
@@ -391,11 +601,12 @@ def act(w, k, p, e):
                 and person.skill != spec["skill"]
             ):
                 return "needs_skill"
+            reserved = project.get("reserved_wood", 0) if not learned else 0
             for item, units in sorted(spec["materials"].items()):
                 remaining = (
                     a["minerals"].get(loc, 0)
                     if item == "mineral"
-                    else stock.get(item, 0)
+                    else stock.get(item, 0) + (reserved if item == "wood" else 0)
                 )
                 if remaining < units:
                     return "needs_" + item
@@ -403,6 +614,9 @@ def act(w, k, p, e):
                 if item == "mineral":
                     a["minerals"][loc] -= units
                 else:
+                    if item == "wood" and reserved:
+                        units -= reserved
+                        e["used_donation"] = project.pop("reserved_wood")
                     stock[item] -= units
             if modern:
                 e["spent"] = spec["materials"]
@@ -422,16 +636,37 @@ def act(w, k, p, e):
                         project["stage"] = "reproducible"
                     if project["stage"] == "reproducible" and fn not in methods:
                         methods.append(fn)
+                if "scarcity" in a:
+                    scarcity.install(w, k, fn, e)
                 e["artifact"] = fn
             else:
+                if (
+                    "community" in a
+                    and verb == "assist"
+                    and k not in project["contributors"]
+                ):
+                    project["effort"] += 1
+                    e["assistance_bonus"] = 1
                 project["effort"] += 1 + int("energy" in items)
+                if "scarcity" in a and project["effort"] < project["required"]:
+                    site = scarcity.site(w, loc)
+                    if site["power"]:
+                        site["power"] -= 1
+                        project["effort"] += 1
+                        e["power_used"] = 1
+                        scarcity.count(site, "powered tests", 1)
                 if k not in project["contributors"]:
                     project["contributors"].append(k)
                 if project["effort"] >= project["required"]:
+                    chance = 0.9 if "toolmaking" in items else 0.75
+                    if "learning" in a:
+                        chance = min(
+                            0.95,
+                            chance + 0.05 * learning.skill(w, k, project["function"]),
+                        )
+                        e["test_chance"] = chance
                     project["stage"] = (
-                        "validated"
-                        if rng.random() < (0.9 if "toolmaking" in items else 0.75)
-                        else "failed"
+                        "validated" if rng.random() < chance else "failed"
                     )
                     project["hour"] = w.tick
                     if modern:
@@ -449,8 +684,7 @@ def act(w, k, p, e):
             or t not in ("east", "west")
         ):
             return "unreachable"
-        distance = g["distance"] * (2 if g["climate"] == "rough" else 1)
-        cost = ceil(distance / (24 if "preservation" in items else 12))
+        distance, cost = crossing(g, items)
         if cost > (20 if "storage" in items else 10):
             return "capacity_exceeded"
         if min(stock["food"], stock["water"]) < cost:
@@ -489,6 +723,13 @@ def act(w, k, p, e):
         if not other or t == k or other.location != loc:
             return "invalid_recipient"
         pair = sorted([k, t])
+        if "generations" in a:
+            if verb == "parent" and not generations.eligible(w, k, t):
+                return "related"
+            if verb in {"dispute", "contest", "yield_claim"} and other.age < 18:
+                return "invalid_recipient"
+            if verb in {"dispute", "contest"} and "truce" in person.pacts.get(t, {}):
+                return "truce"
         if verb == "offer_method" and modern:
             if p.title not in methods:
                 return "unknown_method"
@@ -545,8 +786,7 @@ def act(w, k, p, e):
             if len(w.agents) - len(a["deaths"]) >= g["limit"]:
                 return "population_limit"
             if any(
-                w.tick - b["hour"] < 24 * g["aging_days"]
-                and set(pair) & set(b["parents"])
+                w.tick - b["hour"] < year_hours(a) and set(pair) & set(b["parents"])
                 for b in a["births"].values()
             ):
                 return "too_soon"
@@ -554,12 +794,23 @@ def act(w, k, p, e):
                 g["descent"]
             ]
             origin = a["origins"][source]
+
+            def inherits_model(i):
+                if "founder_models" not in a:
+                    return True
+
+                def tag(n):
+                    return a["founder_models"][f"a{(n - 1) % a['size'] + 1:03}"]
+
+                return tag(i) == tag(int(source[1:]))
+
             slot = next(
                 (
                     f"a{i:03}"
                     for i in range(a["size"] + 1, 1000)
                     if f"a{i:03}" not in w.agents
                     and a["origins"][f"a{(i - 1) % a['size'] + 1:03}"] == origin
+                    and inherits_model(i)
                 ),
                 None,
             )
@@ -583,6 +834,16 @@ def act(w, k, p, e):
             a["visited"][slot] = [loc]
             a["births"][slot] = {"hour": w.tick, "parents": pair}
             e["birth"] = slot
+            if "generations" in a:
+                generations.born(w, slot)
+                if "dialogue" in a:
+                    dialogue.introduce(w, slot)
+                community.introduce(w, slot, int(slot[1:]) - 1)
+                survival.introduce(w, slot)
+                if "agency" in a:
+                    agency.introduce(w, slot)
+                    if a.get("explicit_resources"):
+                        kinship.introduce(w, slot)
         elif verb == "dispute":
             if pair in a["disputes"]:
                 return "already_disputed"
@@ -602,11 +863,62 @@ def act(w, k, p, e):
             a["claims"][loc] = winner
             a["disputes"].remove(pair)
             e["control"] = winner
+            if verb == "contest" and "generations" in a:
+                generations.contest(w, pair, winner, e)
     return "accepted"
+
+
+def accompany_parents(w, events):
+    """A dependent follows a co-located parent walking away if neither stays."""
+    a = w.atlas
+    walks = {
+        e["actor"]: e["location"]
+        for e in events
+        if e["outcome"] == "accepted"
+        and (e.get("proposal") or {}).get("action") == "move"
+    }
+    for key, birth in sorted(a["births"].items()):
+        child = w.agents[key]
+        old = child.location
+        if (
+            key in a["deaths"]
+            or child.age >= 18
+            or any(w.agents[p].location == old for p in birth["parents"])
+        ):
+            continue
+        for parent in birth["parents"]:
+            dest = w.agents[parent].location
+            if walks.get(parent) != old or dest not in w.sites[old].routes:
+                continue
+            child.location = dest
+            event = {
+                "tick": w.tick,
+                "actor": key,
+                "source": "environment",
+                "trigger": "family",
+                "origin": a["origins"][key],
+                "location": old,
+                "outcome": "accepted",
+                "proposal": {
+                    "action": "move",
+                    "target": dest,
+                    "summary": f"Accompanied {parent}",
+                },
+            }
+            sight(w, key, event)
+            community.record(w, event)
+            yield event
+            break
 
 
 def clock(w):
     a = w.atlas
+    if "scarcity" in a:
+        scarcity.environment(w)
+    if "survival" in a:
+        survival.environment(w)
+    if "ecology" in a:
+        ecology.environment(w)
     for k, person in sorted(w.agents.items()):
         if k in a["deaths"]:
             continue
@@ -633,28 +945,69 @@ def clock(w):
                 },
             )
             sight(w, k, arrival)
+            if "community" in a:
+                community.record(w, arrival)
             yield arrival
-        if (w.tick - a["births"].get(k, {}).get("hour", 0)) % (
-            24 * a["rules"]["aging_days"]
-        ) == 0:
+        if "generations" in a:
+            generations.care(w, k)
+        cause = survival.tick_person(w, k) if "survival" in a else None
+        if (w.tick - a["births"].get(k, {}).get("hour", 0)) % (year_hours(a)) == 0:
             person.age += 1
             if person.age >= a["rules"]["lifespan"]:
-                a["deaths"][k] = w.tick
-                if a.get("protocol") == 2:
-                    for peer in list(person.pacts):
-                        w.agents[peer].pacts.pop(k, None)
-                    person.pacts.clear()
-                    a["disputes"] = [pair for pair in a["disputes"] if k not in pair]
-                    a["claims"] = {
-                        loc: owner for loc, owner in a["claims"].items() if owner != k
-                    }
-                    a["settlements"].pop(k, None)
-                old = person.location
-                person.location = "deceased"
-                if a["passages"].pop(k, None):
-                    del w.sites[old]
-                yield dict(
-                    event,
-                    location=old,
-                    proposal={"action": "death", "summary": "End of lifespan"},
-                )
+                cause = "End of lifespan"
+        if cause:
+            yield death(w, k, cause)
+
+
+def death(w, k, cause):
+    a = w.atlas
+    person = w.agents[k]
+    event = {
+        "tick": w.tick,
+        "source": "environment",
+        "origin": a["origins"][k],
+        "trigger": "scheduled" if cause != "conflict" else "conflict",
+        "actor": k,
+        "outcome": "accepted",
+    }
+    if "scarcity" in a:
+        cargo = a["scarcity"]["cargo"].pop(k, None)
+        if cargo and k not in a["passages"]:
+            person.inventory[cargo["item"]] += cargo["units"]
+    if "generations" in a:
+        generations.bequeath(w, k)
+    if "survival" in a:
+        a["survival"]["causes"][k] = {
+            "cause": cause,
+            "site": person.location,
+            "hour": w.tick,
+        }
+    a["deaths"][k] = w.tick
+    if "civic" in a:
+        civic.retire(w, k)
+    if "aid" in a:
+        aid.loss(w, k)
+    if "writing" in a:
+        writing.drop(w, k)
+    if "agency" in a:
+        if len(a["deaths"]) == len(w.agents):
+            a["extinct"] = True
+        for witness, other in sorted(w.agents.items()):
+            if witness not in a["deaths"] and other.location == person.location:
+                agency.discover(w, witness)
+    if a.get("protocol") == 2:
+        for peer in list(person.pacts):
+            w.agents[peer].pacts.pop(k, None)
+        person.pacts.clear()
+        a["disputes"] = [pair for pair in a["disputes"] if k not in pair]
+        a["claims"] = {loc: owner for loc, owner in a["claims"].items() if owner != k}
+        a["settlements"].pop(k, None)
+    old = person.location
+    person.location = "deceased"
+    if a["passages"].pop(k, None):
+        del w.sites[old]
+    return dict(
+        event,
+        location=old,
+        proposal={"action": "death", "summary": cause},
+    )

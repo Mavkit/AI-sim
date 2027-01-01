@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+from contextlib import contextmanager
 from math import ceil
 from pathlib import Path
 from threading import Event, Lock
@@ -104,7 +105,8 @@ def trials():
         if r.get("next_round_size") is not None:
             size = r["next_round_size"]
         finished = (
-            r["tick"] >= r["duration_hours"]
+            r.get("extinct") is True
+            or r["tick"] >= r["duration_hours"]
             or r["decisions"] + size > r["max_decisions"]
             or (
                 r["max_tokens"] is not None
@@ -219,7 +221,11 @@ def create(body: Trial | studies.Study):
                             "estimated_seconds": seconds,
                             "timing_samples": samples,
                             **(
-                                {"system_prompt": study_prompt(config.language)}
+                                {
+                                    "system_prompt": study_prompt(
+                                        config.language, config.study
+                                    )
+                                }
                                 if config.geography
                                 else {}
                             ),
@@ -238,6 +244,7 @@ def create(body: Trial | studies.Study):
         if body.template != "island" and body.population != base.population:
             raise HTTPException(422, "This scenario has a fixed population")
         data = settings()
+        data = data.get("scenario_models", {}).get(body.template, data)
         ids = {f"a{i + 1:03}" for i in range(body.population)}
         config = Experiment.model_validate(
             {
@@ -269,6 +276,41 @@ def create(body: Trial | studies.Study):
         gate.release()
 
 
+# The manager serializes trials. Keep only the current, uncommitted round
+# in memory and never copy model responses or private prompts to viewers.
+_turn_lock = Lock()
+_turns: dict[str, list[dict]] = {}
+
+
+@contextmanager
+def spectator(run: str):
+    def publish(event: dict):
+        if event["outcome"] != "accepted":
+            return
+        turn = {key: event[key] for key in ("tick", "actor", "location", "outcome")}
+        turn["proposal"] = {
+            key: event["proposal"].get(key)
+            for key in ("action", "target", "resource", "requested", "message")
+        }
+        with _turn_lock:
+            turns = _turns.setdefault(run, [])
+            if turns and turns[-1]["tick"] != event["tick"]:
+                turns.clear()
+            turns.append(turn)
+
+    try:
+        yield publish
+    finally:
+        with _turn_lock:
+            _turns.pop(run, None)
+
+
+@router.get("/api/runs/{uid}/turns")
+def pending_turns(uid: UUID):
+    with _turn_lock:
+        return list(_turns.get(str(uid), []))
+
+
 def execute(
     run: str,
     config: Experiment,
@@ -285,21 +327,26 @@ def execute(
         )
         if config.geography:
             models.scheduler.cancelled = stop.is_set
-        with Store(DSN) as db:
+        with Store(DSN) as db, spectator(run) as publish:
             while not pause.is_set() and not exhausted(world, config):
                 if config.deadline and time() >= config.deadline:
                     errors[run] = (
                         "Real-world deadline reached. Last completed hour preserved."
                     )
                     break
-                world, events = advance(world, config, models)
+                world, events = advance(
+                    world, config, models, None if config.study else publish
+                )
                 if stop.is_set():
                     break
                 if config.study and any(
                     event["outcome"] == "provider_error" for event in events
                 ):
+                    failed = [e for e in events if e["outcome"] == "provider_error"]
+                    first = failed[0]
                     errors[run] = (
-                        "Incomplete round. Check assigned models and memory, then resume."
+                        f"Incomplete round at hour {world.tick}. {len(failed)} failed decisions. "
+                        f"{first['actor']} — {first['error']}. Saved responses retained for resume."
                     )
                     break
                 db.commit(run, world.tick, world.model_dump(), events)

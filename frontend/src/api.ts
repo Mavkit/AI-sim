@@ -24,7 +24,14 @@ export type Benchmark = {
   failures?: number
   most_frequent_action_share?: number | null
 }
-export type Status = {
+export type ModelProfile = {
+  default_model: string
+  assignments: Record<string, string>
+}
+export type Status = ModelProfile & {
+  scenarios?: Record<string, { name: string; population: number }>
+  scenario_models?: Record<string, ModelProfile>
+  study_models?: Record<string, { rows: [string, number][]; observer: string }>
   readonly?: boolean
   active?: string | null
   os: string
@@ -37,8 +44,6 @@ export type Status = {
   running: boolean
   models: Model[]
   catalog: Model[]
-  default_model: string
-  assignments: Record<string, string>
   agents: string[]
   assignment_slots?: string[]
   benchmarks: Record<string, Benchmark>
@@ -80,6 +85,7 @@ export type Command =
   | 'assign'
   | 'run'
 export type Params = {
+  template?: string
   name?: string
   agent?: string
   agents?: string[]
@@ -88,7 +94,7 @@ export type Params = {
   digest?: string
 }
 
-async function request(path: string, options?: RequestInit) {
+export async function request(path: string, options?: RequestInit) {
   const response = await fetch('/api/' + path, {
     cache: 'no-store',
     signal: AbortSignal.timeout(15000),

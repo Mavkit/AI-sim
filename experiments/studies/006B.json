@@ -1,0 +1,19 @@
+{
+  "template": "006B",
+  "duration_hours": 168,
+  "inhabitants": 20,
+  "islands": [
+    "llama3.2:1b",
+    "qwen3:8b",
+    "ministral-3:8b",
+    "munin-ministral3:8b",
+    "gemma3:4b"
+  ],
+  "reviewed_versions": {
+    "qwen3:8b": "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41",
+    "gemma3:4b": "68ceab7e468a31c988b44d5a4984a0e21f58c4f7158c6ce29c1804babac38df7",
+    "llama3.2:1b": "baf6a787fdffd633537aa2eb51cfd54cb93ff08e28040095462bb63daf552878",
+    "ministral-3:8b": "1922accd5827ebe6829e536369195db25eaf664528dc66206d646ea3bb386b71",
+    "munin-ministral3:8b": "44949b0bb88857efd7f3140445da3e16a01324a8cf70db5f38a9457d7a156878"
+  }
+}

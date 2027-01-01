@@ -205,6 +205,18 @@ def pact_action(world: World, actor: str, p: Proposal) -> str:
         return "disabled"
     if not peer or peer is agent or min(agent.age, peer.age) < 18:
         return "invalid_recipient"
+    if "continuity" in world.atlas and p.action in {"invite", "agree"}:
+        from .generations import eligible
+
+        kind = (
+            p.pact
+            if p.action == "invite"
+            else getattr(agent.invitations.get(target), "pact", None)
+        )
+        if kind in {"family", "marriage", "romance"} and not eligible(
+            world, actor, target
+        ):
+            return "invalid_recipient"
     if p.action == "leave_pact":
         if p.pact not in agent.pacts.get(target, {}):
             return "no_pact"

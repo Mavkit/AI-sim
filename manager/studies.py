@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
+from genesis import agency, generations
 from genesis.world import Experiment, Geography, Record, Short
 
 from . import native
@@ -27,6 +28,46 @@ TEMPLATES = {
     "002C-smoke": ("Gemma 3 · Mixed-model smoke test", dict.fromkeys(GEMMA_STUDY, 1)),
     "003": ("European Comparison", {"ministral-3:8b": 10, MUNIN: 10}),
     "004": ("Parallel Civilizations", INTERNATIONAL),
+    "006N": (
+        "Families and Legacy · 200 years",
+        {**dict.fromkeys(SHARED_MODELS, 20), GEMMA: 10, GRANITE: 10},
+    ),
+    "006M": (
+        "Civilizations and Diplomacy · 200 years",
+        {**dict.fromkeys(SHARED_MODELS, 20), GEMMA: 10, GRANITE: 10},
+    ),
+    "006L": (
+        "Mixed Islands and Mutual Aid · 200 years",
+        {**dict.fromkeys(SHARED_MODELS, 20), GEMMA: 10, GRANITE: 10},
+    ),
+    "006K": (
+        "Resource Choices · 200 years",
+        {**dict.fromkeys(SHARED_MODELS, 20), GEMMA: 10, GRANITE: 10},
+    ),
+    "006J": (
+        "Civilization and Scarcity · 200 years",
+        {**dict.fromkeys(SHARED_MODELS, 20), GEMMA: 10, GRANITE: 10},
+    ),
+    "006I": (
+        "Learning and Cooperation · 200 years",
+        {**dict.fromkeys(SHARED_MODELS, 20), GEMMA: 10, GRANITE: 10},
+    ),
+    "006H": (
+        "The Living World · Mixed Island E",
+        {**dict.fromkeys(SHARED_MODELS, 20), GEMMA: 10, GRANITE: 10},
+    ),
+    "006G": ("The Living World · 200 years", dict.fromkeys(GEMMA_STUDY, 20)),
+    "006F": ("The Will to Live · 200 years", dict.fromkeys(GEMMA_STUDY, 20)),
+    "006E": ("The Five Civilizations · 200 years", dict.fromkeys(GEMMA_STUDY, 20)),
+    "006D": ("The Five Civilizations · Generations", dict.fromkeys(GEMMA_STUDY, 20)),
+    "006C": (
+        "The Five Civilizations · Survival and well-being",
+        dict.fromkeys(GEMMA_STUDY, 20),
+    ),
+    "006B": (
+        "The Five Civilizations · Social development",
+        dict.fromkeys(GEMMA_STUDY, 20),
+    ),
     "006": ("The Five Civilizations", dict.fromkeys(INTERNATIONAL, 20)),
     "005": ("Model Crossover", INTERNATIONAL),
     "smoke": ("Mixed-model smoke test", dict.fromkeys(INTERNATIONAL, 1)),
@@ -52,6 +93,19 @@ class Study(Record):
         "004",
         "005",
         "006",
+        "006B",
+        "006C",
+        "006D",
+        "006E",
+        "006F",
+        "006G",
+        "006H",
+        "006I",
+        "006J",
+        "006K",
+        "006L",
+        "006M",
+        "006N",
         "smoke",
     ]
     islands: list[Model] | None = Field(default=None, min_length=2, max_length=8)
@@ -77,12 +131,69 @@ class Study(Record):
 
     @model_validator(mode="after")
     def limits(self):
+        if self.template == "006E":
+            if "duration_hours" not in self.model_fields_set:
+                self.duration_hours = generations.EXTENDED_HOURS
+            if self.duration_hours != generations.EXTENDED_HOURS:
+                raise ValueError("006E requires 800 hours for 200 biological years")
+        if self.template in (
+            "006F",
+            "006G",
+            "006H",
+            "006I",
+            "006J",
+            "006K",
+            "006L",
+            "006M",
+            "006N",
+        ):
+            if "duration_hours" not in self.model_fields_set:
+                self.duration_hours = agency.HOURS
+            if (
+                self.duration_hours != agency.HOURS
+                or self.decision_interval != agency.INTERVAL
+            ):
+                raise ValueError(
+                    f"{self.template} requires 24,000 hours and four-hour rounds"
+                )
+            if self.geography is None:
+                self.geography = Geography(growth=True, aging_days=agency.DAYS)
+            if not self.geography.growth or self.geography.aging_days != agency.DAYS:
+                raise ValueError(
+                    f"{self.template} requires growth and five days per biological year"
+                )
+        elif self.template in generations.STUDIES:
+            if self.geography is None:
+                self.geography = Geography(growth=True, aging_days=1)
+            if not self.geography.growth or self.geography.aging_days != 1:
+                raise ValueError(
+                    "006D and 006E use growth and six biological years per simulated day"
+                )
         groups = self.groups or TEMPLATES[self.template][1]
         size = sum(groups.values())
-        if self.template == "006":
+        if self.template in {"006", "006B", "006C", *generations.STUDIES}:
             if self.groups:
                 raise ValueError("Use ordered island assignments")
-            size = len(self.islands or INTERNATIONAL) * self.inhabitants
+            if self.template in (
+                "006H",
+                "006I",
+                "006J",
+                "006K",
+                "006L",
+                "006M",
+                "006N",
+            ):
+                if self.inhabitants != 20 or (
+                    self.islands is not None and self.islands != list(GEMMA_STUDY)
+                ):
+                    raise ValueError(
+                        f"{self.template} requires the five original 006G islands with 20 founders each"
+                    )
+                size = 100
+            else:
+                size = (
+                    len(self.islands or TEMPLATES[self.template][1]) * self.inhabitants
+                )
             if size > (self.geography or Geography()).limit:
                 raise ValueError("Population exceeds cap")
         elif self.islands or self.geography or self.duration_hours > 8760:
@@ -97,14 +208,40 @@ class Study(Record):
 
 
 def allocations(request: Study) -> list[dict[str, str]]:
+    if request.template in {"006L", "006M", "006N"}:
+        # Keep the founder order (and therefore map, names and personalities) fixed.
+        arm = {}
+        for i, island in enumerate("ABCDE"):
+            slots = [f"a{20 * i + j:03}" for j in range(1, 21)]
+            pool = [
+                model
+                for model, total in TEMPLATES["006L"][1].items()
+                for _ in range(total // 5)
+            ]
+            if island == "D":
+                for key in slots[:3]:  # Val, Finn, Gus
+                    arm[key] = MUNIN
+                    pool.remove(MUNIN)
+                slots = slots[3:]
+            Random(f"006L:{island}:{request.assignment_seed}").shuffle(pool)
+            arm.update(zip(slots, pool, strict=True))
+        return [arm]
+    if request.template in ("006H", "006I", "006J", "006K"):
+        # Keep the exact 006G founder order and avoid assigning one model to a
+        # contiguous block of personality slots. This RNG never advances the world.
+        (arm,) = allocations(request.model_copy(update={"template": "006G"}))
+        slots = [k for k, model in arm.items() if model == GEMMA]
+        for key in Random(f"006H:E:{request.assignment_seed}").sample(slots, 10):
+            arm[key] = GRANITE
+        return [arm]
     groups = request.groups or TEMPLATES[request.template][1]
-    if request.template == "006":
+    if request.template in {"006", "006B", "006C", *generations.STUDIES}:
         return [
             {
                 f"a{i + 1:03}": name
                 for i, name in enumerate(
                     name
-                    for name in (request.islands or INTERNATIONAL)
+                    for name in (request.islands or TEMPLATES[request.template][1])
                     for _ in range(request.inhabitants)
                 )
             }
@@ -196,7 +333,7 @@ def compile_study(request: Study, base: Experiment):
                 "reviewed_versions",
             }
         )
-        if request.template == "006":
+        if request.template in {"006", "006B", "006C", *generations.STUDIES}:
             from genesis.archipelago import generate
 
             options.update(generate(request, arm))
@@ -218,7 +355,8 @@ def compile_study(request: Study, base: Experiment):
                 },
                 "max_decisions": request.duration_hours * len(arm),
                 "record_responses": True,
-                "react_to_messages": False,
+                "react_to_messages": request.template
+                in {"006B", "006C", *generations.STUDIES},
                 "institutions": True,
                 "storehouses": True,
                 "timeout_seconds": 180,

@@ -7,7 +7,18 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import commons, enterprise, governance, market, social
+from . import (
+    agency,
+    commons,
+    community,
+    dialogue,
+    enterprise,
+    generations,
+    governance,
+    market,
+    social,
+    survival,
+)
 from .commons import Storehouse
 from .memory import Memory
 
@@ -165,9 +176,50 @@ class Experiment(Record):
 
     @model_validator(mode="after")
     def check_routes(self) -> Self:
+        if (
+            self.study == generations.EXTENDED
+            and self.duration_hours != generations.EXTENDED_HOURS
+        ):
+            raise ValueError("006E runs for 200 biological years")
+        if self.study in generations.AGENCY_STUDIES and (
+            self.duration_hours != agency.HOURS
+            or self.decision_interval != agency.INTERVAL
+        ):
+            raise ValueError(
+                "006F through 006N run for 24,000 hours with four-hour rounds"
+            )
+        if self.study in generations.STUDIES.values() and (
+            not self.geography
+            or not self.geography.growth
+            or self.geography.aging_days
+            != (agency.DAYS if self.study in generations.AGENCY_STUDIES else 1)
+        ):
+            raise ValueError(
+                "Generations studies require growth and their preset aging rate"
+            )
+        if self.study in {
+            community.DESIGN,
+            survival.DESIGN,
+            *generations.STUDIES.values(),
+        } and not (
+            self.geography
+            and self.react_to_messages
+            and self.record_responses
+            and self.decision_style == "standard"
+        ):
+            raise ValueError(
+                "006B through 006N require a recorded shared world with social reactions"
+            )
         if self.geography:
             if (
-                self.study not in {"archipelago-v1/006", "archipelago-v2/006"}
+                self.study
+                not in {
+                    "archipelago-v1/006",
+                    "archipelago-v2/006",
+                    community.DESIGN,
+                    survival.DESIGN,
+                    *generations.STUDIES.values(),
+                }
                 or self.origins.keys() != self.assignments.keys()
                 or len(self.origins) != self.population
                 or self.geography.limit < self.population
@@ -421,6 +473,43 @@ def perceive(world: World, actor: str, limit: int = 4) -> dict:
     if len(ids) > 12:
         offset = (agent.turns * 12) % len(ids)
         ids = (ids[offset:] + ids[:offset])[:12]
+    if "community" in world.atlas:
+        life = world.atlas["community"][actor]
+        # Never rotate away a nearby recent sender. Keep other slots rotating.
+        senders = community.replies(world, actor, world.tick)
+        known = sorted(
+            (p for p in life["acquaintances"] if p in peers),
+            key=lambda p: (-life["acquaintances"][p], p),
+        )
+        if "generations" in world.atlas:
+            family = [
+                p
+                for p in sorted(peers)
+                if "family" in agent.pacts.get(p, {})
+                or p in agent.invitations
+                or p in world.atlas["generations"]["children"][actor]
+                or sorted([p, actor]) in world.atlas["disputes"]
+            ]
+            if world.atlas.get("explicit_resources"):
+                # Keep dependents and current invitations visible even in a crowd.
+                ties = world.atlas["generations"]["relationships"][actor]["ties"]
+                priority = [
+                    p
+                    for p in family
+                    if (
+                        p in world.atlas["generations"]["children"][actor]
+                        and world.agents[p].age < 18
+                    )
+                    or "family" in agent.pacts.get(p, {})
+                    or (
+                        p in agent.invitations
+                        and world.tick - agent.invitations[p].tick < social.OFFER_HOURS
+                    )
+                ]
+                senders = list(dict.fromkeys(senders + priority))
+                known.sort(key=lambda p: -ties.get(p, 0))
+            known = list(dict.fromkeys(family + known))
+        ids = list(dict.fromkeys(senders + known[:3] + ids))[: max(12, len(senders))]
     identity = agent.model_dump(
         exclude={
             "bonds",
@@ -452,6 +541,28 @@ def perceive(world: World, actor: str, limit: int = 4) -> dict:
         from .archipelago import observe
 
         context["local"] = observe(world, actor, ids)
+    if "community" in world.atlas:
+        context["social_life"] = community.view(world, actor, ids)
+        if "dialogue" in world.atlas:
+            discussion = dialogue.view(world, actor, ids)
+            context["discussion"] = discussion
+            # Preserve overflow from a crowded inbox without repeating quotes.
+            quoted = {(n["speaker"], n["hour"]) for n in discussion["recent"]}
+            life = context["social_life"]
+            life["recent_messages"] = [
+                n
+                for n in life["recent_messages"]
+                if (n["from"], n["hour"]) not in quoted
+            ]
+    if "survival" in world.atlas:
+        context["survival"] = survival.observe(world, actor)
+        if "generations" in world.atlas:
+            context["family"] = generations.view(world, actor, ids)
+        context["needs_scale"] = (
+            "0 satisfied, 100 critical. Eat and drink automatically from inventory at 50."
+        )
+    if "agency" in world.atlas:
+        context["personal"] = agency.view(world, actor, context)
     if world.voluntary_pacts:
         context["pacts"] = social.pact_view(agent, ids, world.tick)
     if world.setting:

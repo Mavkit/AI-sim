@@ -1,0 +1,338 @@
+.world-options {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 16px 0;
+}
+.world-options .watch-toggle {
+  margin: 0;
+}
+.world-options button[aria-pressed='true'],
+.ir-scopes button[aria-pressed='true'] {
+  background: #21443f;
+  color: #abffe5;
+  border-color: #539e8d;
+}
+.island-reports {
+  margin-bottom: 22px;
+  background: #0e1620;
+  border: 1px solid #334353;
+  border-radius: 14px;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.5;
+  container-type: inline-size;
+}
+.ir-header {
+  padding: 20px 22px 4px;
+  background: linear-gradient(120deg, #153036, #131d2a);
+}
+.ir-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin: 16px 0;
+}
+.ir-scopes button,
+.ir-content button,
+.ir-content select {
+  padding: 7px 11px;
+  min-height: 34px;
+  font-size: 13px;
+}
+.ir-scopes i {
+  border-radius: 100%;
+  width: 9px;
+  height: 9px;
+}
+.island-reports .tabs {
+  background: #131d2a;
+  border-bottom: 1px solid var(--edge);
+}
+.ir-content {
+  padding: 20px 22px;
+}
+.ir-content h3 {
+  font-size: 16px;
+  letter-spacing: -0.2px;
+  margin: 20px 0 7px;
+}
+.ir-content .row h3 {
+  margin: 0;
+}
+.ir-content strong {
+  font-size: 14px;
+}
+.ir-content select {
+  margin: 0;
+  width: auto;
+}
+.ir-metrics,
+.ir-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.ir-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 18px 0 0;
+}
+.ir-metrics > div,
+.ir-content article {
+  border: 1px solid var(--edge);
+  background: #17222f;
+  border-radius: 10px;
+  padding: 14px;
+}
+.ir-metrics > div {
+  color: #c4d4e4;
+  font-size: 13px;
+}
+.ir-metrics svg {
+  color: var(--mint);
+  vertical-align: middle;
+  margin-right: 5px;
+}
+.ir-metrics strong {
+  display: block;
+  font-size: 26px;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  margin-top: 6px;
+}
+.ir-content article h3 {
+  margin: 0 0 10px;
+}
+.ir-content dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+}
+.ir-content dt {
+  color: #bbc9d9;
+}
+.ir-content dd {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.ir-callout {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 10px;
+  background: #123234;
+  border-left: 3px solid #64d5b5;
+  padding: 12px 14px;
+  border-radius: 6px;
+}
+.ir-callout span {
+  color: #b4cfcd;
+  font-size: 13px;
+}
+.ir-callout button {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  background: transparent;
+  color: var(--mint);
+  border-color: #3b665e;
+}
+.ir-scroll {
+  overflow: auto;
+  margin-top: 10px;
+}
+.ir-content table {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+  border-collapse: collapse;
+  white-space: nowrap;
+}
+.ir-content th,
+.ir-content td {
+  text-align: right;
+  font-size: 13px;
+  border-bottom: 1px solid var(--edge);
+  padding: 9px 10px;
+  font-weight: 450;
+}
+.ir-content thead th {
+  background: #192635;
+  color: #b5c8dc;
+  font-size: 12px;
+}
+.ir-content tr th:first-child {
+  text-align: left;
+  position: sticky;
+  left: 0;
+  background: #14202b;
+}
+.ir-content th button {
+  padding: 0;
+  min-height: 0;
+  border: none;
+  background: none;
+  color: var(--mint);
+}
+.ir-content th small {
+  font-size: 11px;
+  margin: 2px 0 0;
+}
+.ir-content td.ir-on {
+  color: var(--mint);
+  background: #133133;
+  font-weight: 700;
+}
+.ir-line {
+  border-bottom: 1px solid var(--edge);
+  padding: 11px 0;
+}
+.ir-content details {
+  padding: 12px 0;
+}
+.ir-content summary {
+  cursor: pointer;
+  color: var(--mint);
+}
+.ir-directory,
+.ir-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+.ir-directory,
+.ir-bars,
+.ir-feed {
+  max-height: 445px;
+  overflow: auto;
+}
+.ir-filters input {
+  min-width: 135px;
+  flex: 1;
+  background: #101924;
+  color: white;
+  border: 1px solid #3a4b60;
+  border-radius: 8px;
+  padding: 10px;
+  font: inherit;
+}
+.ir-feed .ir-line button {
+  background: transparent;
+  border: 0;
+  min-height: 0;
+  padding: 3px;
+  color: var(--mint);
+}
+.ir-feed blockquote {
+  background: #1e3042;
+  margin: 6px 0;
+  padding: 10px 14px;
+  border-radius: 3px 12px 12px;
+  white-space: pre-wrap;
+}
+.ir-bars {
+  margin: 14px 0;
+}
+.ir-bars button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 78px 1fr 50px;
+  text-align: left;
+  background: none;
+  border: 0;
+  font-variant-numeric: tabular-nums;
+}
+.ir-bars button b {
+  text-align: right;
+}
+.ir-bars span:nth-child(2) {
+  background: #273649;
+  border-radius: 5px;
+  height: 10px;
+}
+.ir-bars i {
+  display: block;
+  border-radius: 5px;
+  background: var(--mint);
+  height: 100%;
+}
+.ir-day {
+  margin-top: 10px;
+}
+.ir-day p {
+  color: #d1dfec;
+  margin: 8px 0;
+}
+@container (max-width:680px) {
+  .ir-header,
+  .ir-content {
+    padding: 14px;
+  }
+  .ir-header {
+    padding-bottom: 1px;
+  }
+  .ir-scopes {
+    gap: 5px;
+    margin: 10px 0;
+  }
+  .ir-scopes button {
+    padding: 6px 9px;
+    gap: 6px;
+  }
+  .ir-metrics {
+    gap: 7px;
+    margin-bottom: 12px;
+  }
+  .ir-metrics > div {
+    padding: 10px;
+  }
+  .ir-content th,
+  .ir-content td {
+    padding: 6px;
+  }
+  .island-reports .tabs button {
+    padding: 9px 0;
+  }
+  .ir-callout {
+    padding: 10px;
+  }
+  .ir-callout span {
+    font-size: 12px;
+  }
+}
+@container (max-width:550px) {
+  .ir-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ir-grid,
+  .ir-callout {
+    grid-template-columns: 1fr;
+  }
+  .ir-callout button {
+    grid-row: auto;
+    grid-column: auto;
+    margin-top: 6px;
+    justify-self: start;
+  }
+}
+.ir-content select {
+  max-width: 100%;
+}
+.ir-content .ir-filters select {
+  max-width: min(100%, 340px);
+}
+.ir-mark {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--edge);
+  overflow-wrap: anywhere;
+}
+.ir-mark p {
+  border-left: 3px solid #539e8d;
+  padding: 6px 14px;
+  white-space: pre-wrap;
+}
+.ir-mark details {
+  margin: 8px 0;
+}

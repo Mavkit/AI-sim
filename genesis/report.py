@@ -41,6 +41,8 @@ def metrics(state: dict, events: Iterable[dict]) -> dict[str, int | float]:
             and (event.get("proposal") or {}).get("action") == "default"
         ):
             counts["defaults"] += 1
+        if event.get("source") == "conversation" and event["outcome"] == "accepted":
+            actions["say"] += 1
         if event.get("source", "model") not in ("model", "routine"):
             continue
         counts["decisions"] += 1

@@ -156,3 +156,70 @@ def test_large_population_override(client, monkeypatch):
     with pytest.raises(RuntimeError, match="Stop before inference"):
         server.run_hour(server.settings())
     assert guard.call_args.args[0].assignments == {"a001": "small"}
+
+
+def test_scenario_models_survive_reload_and_feed_new_trials(client, monkeypatch):
+    from unittest.mock import MagicMock
+
+    server.save(
+        {
+            "default_model": "legacy",
+            "assignments": {"a001": "old", "a025": "other"},
+            "benchmarks": {},
+        }
+    )
+    client.post("/api/assign", json={"name": "small"})
+    status = client.get("/api/status").json()
+    assert status["scenario_models"]["mars"] == {
+        "default_model": "legacy",
+        "assignments": {"a001": "old"},
+    }
+    assert status["scenario_models"]["smallville"]["assignments"]["a025"] == "other"
+    for template, agent in [("mars", "a009"), ("unknown", "a001")]:
+        assert (
+            client.post(
+                "/api/assign",
+                json={"name": "small", "template": template, "agent": agent},
+            ).status_code
+            == 422
+        )
+    client.post(
+        "/api/assign",
+        json={"template": "mars", "name": "small", "agents": ["a001", "a002"]},
+    )
+    monkeypatch.setattr(server, "start_db", Mock())
+    store = MagicMock()
+    create = store.return_value.__enter__.return_value.create
+    create.return_value = "run"
+    monkeypatch.setattr(server.trials, "Store", store)
+    spec = server.trials.TEMPLATES["mars"]
+    body = spec.model_dump(include=set(server.trials.Trial.model_fields))
+    assert client.post("/api/trials", json={**body, "template": "mars"}).is_success
+    config = create.call_args.args[0]["experiment"]
+    assert config["model"] == "legacy"
+    assert config["assignments"] == {"a001": "small", "a002": "small"}
+    client.post("/api/assign", json={"template": "mars", "name": "small"})
+    data = server.settings()
+    assert data["scenario_models"]["mars"] == {
+        "default_model": "small",
+        "assignments": {},
+    }
+    assert data["scenario_models"]["tribes"]["default_model"] == "legacy"
+    assert data["default_model"] == "small" and data["assignments"] == {}
+
+
+def test_saved_study_models_preserve_order_and_repeats(client):
+    for body in [
+        {
+            "template": "006",
+            "islands": ["b", "a", "b"],
+            "inhabitants": 3,
+            "observer_model": "a",
+        },
+        {"template": "002", "groups": {"local": 2}},
+    ]:
+        assert client.post("/api/study-models", json=body).is_success
+    assert client.get("/api/status").json()["study_models"] == {
+        "006": {"rows": [["b", 3], ["a", 3], ["b", 3]], "observer": "a"},
+        "002": {"rows": [["local", 2]], "observer": ""},
+    }

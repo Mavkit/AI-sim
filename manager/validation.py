@@ -41,6 +41,12 @@ def validate(db: Store, run: str, end: int) -> dict:
     for event in (
         shared_events(events, config, state) if shared else audited(events, config, end)
     ):
+        if (
+            event["source"] == "conversation"
+            and event.get("trigger") == "alongside"
+            and event["outcome"] == "accepted"
+        ):
+            totals[assignments[event["actor"]]]["alongside"] += 1
         if event["source"] == "routine":
             totals[event["model"]]["routines"] += 1
         if event["source"] != "model":
@@ -49,6 +55,7 @@ def validate(db: Store, run: str, end: int) -> dict:
         name = usage["model"]
         stats = totals[name]
         stats["calls"] += 1
+        stats["reply_turns"] += event.get("trigger") == "reply"
         stats["retries"] += usage.get("prior_failures", 0) + max(
             0, usage.get("attempts", 1) - 1
         )
@@ -73,6 +80,8 @@ def validate(db: Store, run: str, end: int) -> dict:
                 "population": n,
                 "decisions": stats["calls"] + stats["routines"],
                 "routine_turns": stats["routines"],
+                "reply_turns": stats["reply_turns"],
+                "messages_during_activity": stats["alongside"],
                 "benchmark_matches": score.get("digest") == digest
                 and score.get("trials", 0) >= 2
                 and bool(score.get("accepted")),
