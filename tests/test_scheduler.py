@@ -201,3 +201,141 @@ def test_retry_cold_only_after_memory_is_released(environment, monkeypatch):
     monkeypatch.setattr(scheduler, "_unload", release)
     monkeypatch.setattr(runtime, "_request", lambda *_: ("{}", {}))
     assert runtime.decide_many(requests[:1])[0][1]["cold"]
+
+
+def test_006e_retry_only_missing_and_stop_on_persistent_failure(environment):
+    from genesis.generations import EXTENDED
+
+    config, _, _, requests = environment
+    config.study = EXTENDED
+    calls = []
+
+    def decide(ctx, schema):
+        key = ctx["id"]
+        calls.append(key)
+        if key == "a002" or (key == "a001" and calls.count(key) == 1):
+            raise GatewayError("Invalid Ollama response", 1)
+        return key, {}
+
+    answers = LocalModels(config, "run").scheduler.batch(requests, decide)
+    assert (
+        calls.count("a001") == 2
+        and calls.count("a002") == 3
+        and calls.count("a003") == 1
+    )
+    assert answers[0][1]["prior_failures"] == 1 and isinstance(answers[1], GatewayError)
+
+    def recover(ctx, schema):
+        assert ctx["id"] == "a002"
+        return "done", {}
+
+    resumed = LocalModels(config, "run").scheduler.batch(requests, recover)
+    assert resumed[1][1]["prior_failures"] == 3
+    assert resumed[::2] == answers[::2]
+
+
+def test_extended_output_limit_preserves_partial_round(environment, monkeypatch):
+    from genesis.__main__ import VERSION
+    from genesis.generations import DESIGN, EXTENDED
+
+    config, _, _, requests = environment
+    config.study = DESIGN
+    assert LocalModels(config).models["one"].options["num_predict"] == 192
+    config.study = EXTENDED
+    runtime = LocalModels(config, "pending")
+
+    def old_answer(context, schema):
+        if context["id"] == "a002":
+            raise GatewayError("length")
+        return "original", {"model": "one"}
+
+    runtime.scheduler.batch(requests, old_answer)
+
+    def complete(model, context, schema):
+        assert context["id"] == "a002"
+        assert model.options["num_ctx"] == 6144
+        assert model.options["num_predict"] == 512
+        return "complete", {"output_tokens": 250}
+
+    monkeypatch.setattr("genesis.__main__.Ollama.decide", complete)
+    resumed = LocalModels(config, "pending")
+    assert all(m.options["num_predict"] == 512 for m in resumed.models.values())
+    answers = resumed.decide_many(requests)
+    assert [r[0] for r in answers] == ["original", "complete", "original"]
+    assert answers[1][1]["num_predict"] == 512
+    assert "num_predict" not in answers[0][1]
+    assert VERSION["options"]["num_predict"] == 192
+
+    assert answers[1][1]["num_ctx"] == 6144
+    assert resumed.scheduler.context_window == 6144
+    config.max_tokens = 999999
+    assert LocalModels(config).models["one"].options["num_ctx"] == config.context_limit
+
+
+@pytest.mark.parametrize(
+    "civic,free,expected",
+    [
+        (True, 12, [(8192, 1024), (12288, 1536)]),
+        (True, 7, [(6144, 1024), (6144, 1536)]),
+        (False, 12, [(6144, 512)] * 2),
+    ],
+)
+def test_civic_recovery_isolated(environment, monkeypatch, civic, free, expected):
+    from genesis import ecology
+
+    config, host, _, requests = environment
+    config.study = ecology.CIVIC if civic else ecology.AID
+    host["available"] = free * GIB
+    calls = []
+
+    def decide(model, context, schema):
+        actor = context["id"]
+        calls.append((actor, model.options["num_ctx"], model.options["num_predict"]))
+        if actor == "a001" and len(calls) < 4:
+            err = GatewayError("limit", 1)
+            err.truncated = True
+            raise err
+        return actor, {}
+
+    monkeypatch.setattr("genesis.__main__.Ollama.decide", decide)
+    runtime = LocalModels(config, "pending")
+    answers = runtime.decide_many(requests)
+    assert calls == [
+        ("a001", 6144, 512),
+        ("a003", 6144, 512),
+        *(("a001", *opts) for opts in expected),
+        ("a002", 6144, 512),
+    ]
+    assert answers[0][1]["prior_failures"] == 2
+    assert answers[0][1]["num_ctx"] == expected[-1][0]
+    assert runtime.models["one"].options["num_predict"] == 512
+    assert runtime.models["one"].options["num_ctx"] == 6144
+    assert [r[0] for r in LocalModels(config, "pending").decide_many(requests)] == [
+        "a001",
+        "a002",
+        "a003",
+    ]
+    assert len(calls) == 5
+
+
+def test_civic_transport_stop_and_resume(environment):
+    from genesis import ecology
+
+    config, _, _, requests = environment
+    config.study = ecology.CIVIC
+
+    def offline(ctx, schema):
+        if ctx["id"] == "a002":
+            raise GatewayError("Ollama unavailable", 2)
+        return ctx["id"], {}
+
+    first = LocalModels(config, "pending").scheduler.batch(requests, offline)
+    assert isinstance(first[1], GatewayError)
+
+    def restored(ctx, schema):
+        assert ctx["id"] == "a002"
+        return "ok", {}
+
+    second = LocalModels(config, "pending").scheduler.batch(requests, restored)
+    assert first[::2] == second[::2]
+    assert second[1][1]["prior_failures"] == 6

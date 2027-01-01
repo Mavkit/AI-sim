@@ -11,6 +11,12 @@ from .registry import REGISTRY
 
 # Count metrics are reported per selected actor, including inactive actors.
 COUNTS = (
+    "contests",
+    "messages",
+    "reply_turns",
+    "designs",
+    "assistance",
+    "departures",
     "decisions",
     "accepted",
     "rejected",
@@ -62,6 +68,19 @@ def profile(agents: dict, actor: str, state: dict, initial: dict) -> dict:
     ]
     units = sum(agent["inventory"].values())
     return {
+        "children": sum(
+            actor in birth["parents"]
+            for birth in state.get("atlas", {}).get("births", {}).values()
+        ),
+        "conflict_deaths": int(
+            state.get("atlas", {})
+            .get("survival", {})
+            .get("causes", {})
+            .get(actor, {})
+            .get("cause")
+            == "conflict"
+        ),
+        "deaths": int(actor in state.get("atlas", {}).get("deaths", {})),
         "inventory": units,
         "inventory_change": units
         - sum(initial["agents"].get(actor, {}).get("inventory", {}).values()),
@@ -147,6 +166,11 @@ def compare(
     motions = {}
     peaks = defaultdict(dict)
     for e in events:
+        if e.get("source") == "conversation":
+            facets["action"].add("say")
+            if (not action or action == "say") and e["outcome"] == "accepted":
+                counts[e["actor"]]["messages"] += 1
+            continue
         if e.get("source", "model") not in ("model", "routine"):
             continue
         p = e.get("proposal") or {}
@@ -159,6 +183,7 @@ def compare(
         key = e["actor"]
         c = counts[key]
         c["decisions"] += 1
+        c["reply_turns"] += e.get("trigger") == "reply"
         if e.get("source", "model") == "model":
             c["model_calls"] += 1
             usage = e.get("usage") or {}
@@ -189,11 +214,18 @@ def compare(
         order = (
             (e.get("order_before") or {}).get("action") if kind == "fulfill" else None
         )
-        c["trades"] += kind in ("accept", "buy") or order == "vend"
+        c["messages"] += kind == "say"
+        c["contests"] += kind == "contest" or (
+            kind == "press_claim" and bool(e.get("conflict"))
+        )
+        c["designs"] += kind == "design"
+        c["departures"] += kind == "travel"
+        c["assistance"] += kind == "assist"
+        c["trades"] += kind in ("accept", "buy", "treaty_trade") or order == "vend"
         c["paid_jobs"] += kind == "work" or order == "hire"
         c["cooperation"] += kind in ("give", "accept", "deposit", "contribute")
         c["proposals"] += kind in ("propose", "found", "motion")
-        c["votes"] += kind in ("support", "oppose")
+        c["votes"] += kind in ("support", "oppose", "vote_yes", "vote_no")
         change = e.get("relationship") or {}
         c["rivalry_starts"] += change.get("after") == "rivalry"
         c["rivalry_ends"] += change.get("before") == "rivalry"

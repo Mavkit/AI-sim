@@ -1,3 +1,6 @@
+import IslandReports from './IslandReports'
+import WorldViewer from './WorldViewer'
+import Island from './Island'
 import Archipelago, { type Atlas, type Research } from './Archipelago'
 import Comparison from './Comparison'
 import Evidence from './Evidence'
@@ -7,6 +10,7 @@ import Institutions, {
 } from './Institutions'
 import { useEffect, useId, useState } from 'react'
 import {
+  ChartColumn,
   ArrowRight,
   BookOpen,
   RefreshCw,
@@ -21,6 +25,10 @@ import './inspector.css'
 type Scores = Record<string, number>
 type Bond = { trust: number; affinity: number; last_tick: number }
 type Action = {
+  title?: string
+  pact?: string
+  kind?: string
+  rule?: string
   action: string
   target?: string | null
   resource?: string | null
@@ -59,18 +67,47 @@ type Agent = {
   memory?: { observations: Observation[]; episodes: Episode[] }
   bonds?: Record<string, Bond>
   pacts?: Record<string, Record<string, string>>
+  invitations?: Record<string, { pact: string; terms: string; tick: number }>
 }
 type Decision = Change & {
+  injury?: number
+  product?: string
+  barter?: { give: string; want: string }
+  harvest?: number
+  first_contact?: string[]
+  stage?: string
+  artifact?: string
+  project?: string
+  discovered?: string
+  invitation?: { pact: string; terms: string }
+  birth?: string
   actor: string
   tick: number
   location: string
   proposal: (Action & { summary: string }) | null
   outcome: string
-  usage?: { model?: string }
+  usage?: {
+    model?: string
+    choice_review?: { choice: string; summary: string; reason: string }
+  }
+  other_council?: string
+  resource_action?: string
+  choice_warning?: string
+  speech_withheld?: boolean
+  verified_result?: {
+    ended_at: string
+    moved_from?: string
+    message_only?: boolean
+    sent_to?: Record<string, string>
+    harvested?: Record<string, number>
+    gave?: Record<string, string>
+  }
   relationship?: { before: string | null; after: string | null }
   exchange?: { resource: string; requested: string }
   source?: string
   trigger?: string
+  intent?: string
+  audience?: string[]
 }
 type Agents = Record<string, Agent>
 type Run = { id: string; tick: number; name: string }
@@ -83,7 +120,7 @@ type Storehouse = {
   stock: Scores
   materials: Scores
 }
-type Snapshot = {
+export type Snapshot = {
   models?: Record<string, string>
   state: InstitutionsState & {
     atlas?: Atlas
@@ -360,7 +397,55 @@ function History({
               p && (
                 <>
                   <b>{describe(p, agents)}</b>
-                  <div>{p.summary}</div>
+                  <div>
+                    {e.verified_result && 'Agent summary · '}
+                    <span>{p.summary}</span>
+                  </div>
+                  {e.verified_result && (
+                    <small>
+                      Recorded result ·{' '}
+                      {e.verified_result.message_only
+                        ? e.verified_result.sent_to
+                          ? 'Message only to ' +
+                            Object.values(e.verified_result.sent_to).join(
+                              ', ',
+                            ) +
+                            ' · '
+                          : 'No message delivered · '
+                        : ''}
+                      {e.verified_result.moved_from &&
+                        e.verified_result.moved_from + ' → '}
+                      {e.verified_result.ended_at}
+                      {Object.entries(e.verified_result.harvested ?? {}).map(
+                        ([item, n]) => ' · harvested ' + n + ' ' + item,
+                      )}
+                      {Object.entries(e.verified_result.gave ?? {}).map(
+                        ([item, name]) => ' · gave ' + item + ' to ' + name,
+                      )}
+                    </small>
+                  )}
+                  {e.resource_action && (
+                    <small>Selected · {e.resource_action}</small>
+                  )}
+                  {e.usage?.choice_review && (
+                    <small>
+                      Reconsidered “{e.usage.choice_review.summary}” ·{' '}
+                      {e.usage.choice_review.reason}
+                    </small>
+                  )}
+                  {e.choice_warning && (
+                    <small>
+                      {e.speech_withheld
+                        ? 'Message withheld during work'
+                        : e.outcome === 'speaker_mismatch' ||
+                            e.outcome === 'unverified_claim'
+                          ? 'Message withheld'
+                          : e.outcome === 'resource_mismatch'
+                            ? 'Blocked before execution'
+                            : 'Possible mismatch'}{' '}
+                      · {e.choice_warning}
+                    </small>
+                  )}
                   {e.exchange && (
                     <small>
                       Offer of {e.exchange.resource} for {e.exchange.requested}
@@ -927,6 +1012,7 @@ function LocalStore({ snapshot, id }: { snapshot: Snapshot; id: string }) {
 }
 
 function Trial({
+  following,
   snapshot,
   run,
   seek,
@@ -934,12 +1020,19 @@ function Trial({
   snapshot: Snapshot
   run: string
   seek: (tick: number) => void
+  following: boolean
 }) {
   const { agents, tick } = snapshot.state
   const ids = Object.keys(agents).sort()
   const [selected, select] = useState(ids[0])
   const id = agents[selected] ? selected : ids[0]
   const [tab, setTab] = useState('Timeline')
+  const [watch, setWatch] = useState(() => run === watchRun())
+  const [reports, setReports] = useState(false)
+  const island =
+    Object.keys(snapshot.state.sites ?? {})
+      .sort()
+      .join(',') === 'beach,fields,forest,spring'
   if (!id) return <small>No agents in this checkpoint.</small>
   return (
     <>
@@ -954,23 +1047,85 @@ function Trial({
         </select>
       </label>
       {snapshot.state.atlas?.homes ? (
-        <Global
-          snapshot={snapshot}
-          run={run}
-          seek={seek}
-          id={id}
-          choose={select}
-        />
+        <>
+          <div className="world-options">
+            <button
+              className="watch-toggle"
+              aria-pressed={watch}
+              onClick={() => setWatch(!watch)}
+            >
+              <ScanEye />
+              {watch ? 'Return to research map' : 'Watch world'}
+            </button>
+            <button
+              className="watch-toggle"
+              aria-pressed={reports}
+              onClick={() => setReports(!reports)}
+            >
+              <ChartColumn />
+              Island Reports
+            </button>
+          </div>
+          {reports && (
+            <IslandReports
+              key={run}
+              run={run}
+              snapshot={snapshot}
+              seek={seek}
+              choose={select}
+            />
+          )}
+          {watch ? (
+            <WorldViewer
+              key={following ? 'latest' : tick}
+              snapshot={snapshot}
+              following={following}
+              selected={id}
+              choose={select}
+            />
+          ) : (
+            <Global
+              snapshot={snapshot}
+              run={run}
+              seek={seek}
+              id={id}
+              choose={select}
+            />
+          )}
+        </>
       ) : (
         snapshot.state.sites &&
         Object.keys(snapshot.state.sites).length > 0 && (
-          <SiteMap
-            snapshot={snapshot}
-            sites={snapshot.state.sites}
-            agents={agents}
-            id={id}
-            choose={select}
-          />
+          <>
+            {island && (
+              <button
+                className="watch-toggle"
+                aria-pressed={watch}
+                onClick={() => setWatch(!watch)}
+              >
+                <ScanEye />
+                {watch ? 'Return to site map' : 'Watch island'}
+              </button>
+            )}
+            {island && watch ? (
+              <Island
+                key={following ? 'latest' : tick}
+                snapshot={snapshot}
+                run={run}
+                following={following}
+                selected={id}
+                choose={select}
+              />
+            ) : (
+              <SiteMap
+                snapshot={snapshot}
+                sites={snapshot.state.sites}
+                agents={agents}
+                id={id}
+                choose={select}
+              />
+            )}
+          </>
         )
       )}
       <div className="ins-panels">
@@ -1132,14 +1287,23 @@ function Detail({
         </div>
       )}
       <Comparison id={id} tick={result.data.state.tick} />
-      <Trial snapshot={result.data} run={id} seek={seek} />
+      <Trial
+        following={at === undefined}
+        snapshot={result.data}
+        run={id}
+        seek={seek}
+      />
     </>
   )
 }
 
+function watchRun() {
+  return new URLSearchParams(window.location.search).get('watch') ?? ''
+}
+
 function Runs() {
   const [revision, refresh] = useState(0)
-  const [chosen, select] = useState('')
+  const [chosen, select] = useState(watchRun)
   const [live, setLive] = useState(false)
   useEffect(() => {
     let socket: WebSocket
@@ -1229,7 +1393,7 @@ function Runs() {
 }
 
 export default function Inspector() {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(() => Boolean(watchRun()))
   return (
     <section className="inspector card" aria-label="Agent inspector">
       <div className="row">

@@ -270,3 +270,54 @@ def test_smallville_overrides(client, monkeypatch):
     ).json()["id"]
     with trials.Store(trials.DSN, readonly=True) as db:
         assert db.load(uid)[0]["experiment"]["assignments"] == {"a025": "second"}
+
+
+def test_spectator_previews_only_accepted_turns_and_clears_on_exit(client):
+    run = str(uuid4())
+    path = f"/api/runs/{run}/turns"
+    with trials.spectator(run) as publish:
+        publish({"outcome": "invalid_recipient"})
+        assert client.get(path).json() == []
+        turn = {
+            "tick": 1,
+            "actor": "a001",
+            "location": "beach",
+            "outcome": "accepted",
+            "proposal": {
+                "action": "say",
+                "message": "Hi",
+                "target": "a002",
+                "summary": "private",
+            },
+            "response_json": "private",
+        }
+        publish(turn)
+        assert client.get(f"/api/runs/{uuid4()}/turns").json() == []
+        response = client.get(path)
+        assert "private" not in response.text
+        assert response.json()[0]["proposal"]["message"] == "Hi"
+        publish({**turn, "tick": 2})
+        assert [event["tick"] for event in client.get(path).json()] == [2]
+    assert client.get(path).json() == []
+
+
+def test_spectator_streams_before_next_inference_without_changing_results(client):
+    run = str(uuid4())
+    path = f"/api/runs/{run}/turns"
+    config = trials.TEMPLATES["island"].model_copy(update={"population": 2})
+    world = trials.island(config)
+    reply = ('{"action":"rest","summary":"Wait"}', {})
+    expected = trials.advance(world, config, Mock(decide=Mock(return_value=reply)))
+    observed = []
+
+    def decide(*args):
+        observed.append(client.get(path).json())
+        return reply
+
+    with trials.spectator(run) as publish:
+        result = trials.advance(world, config, Mock(decide=decide), publish)
+        assert result == expected
+        assert observed[0] == []
+        assert observed[1][0]["actor"] == result[1][0]["actor"]
+        assert len(client.get(path).json()) == 2
+    assert client.get(path).json() == []

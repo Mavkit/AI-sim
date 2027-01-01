@@ -106,7 +106,7 @@ function useManager() {
       setPending(false)
     }
   }
-  return { host, busy, act, error, offline }
+  return { host, busy, act, error, offline, refresh }
 }
 
 type PanelProps = { host: Status } & Pick<
@@ -580,11 +580,22 @@ function Library({ host: h, busy, act }: PanelProps) {
   )
 }
 
-function Assignment({ host: h, busy, act }: PanelProps) {
+function Assignment({
+  host: h,
+  busy,
+  act,
+  scenario,
+  change,
+}: PanelProps & { scenario: string; change: (id: string) => void }) {
+  const profile = h.scenario_models?.[scenario] ?? h
+  const slots = (h.assignment_slots ?? h.agents).slice(
+    0,
+    scenario === 'island' ? undefined : h.scenarios?.[scenario].population,
+  )
   const [group, setGroup] = useState<string[]>([])
   const [agent, setAgent] = useState('')
   const [selection, setSelection] = useState('')
-  const current = (agent && h.assignments[agent]) || h.default_model
+  const current = (agent && profile.assignments[agent]) || profile.default_model
   const selected = selection || current || h.recommended || ''
   const ready = (name: string) =>
     h.models.some((m) => m.name === name && m.safe)
@@ -597,15 +608,26 @@ function Assignment({ host: h, busy, act }: PanelProps) {
       .reduce((sum, m) => sum + m.required, 2 * 2 ** 30) <= h.available
   const canRun = assigned.size > 0 && [...assigned].every(ready)
   return (
-    <section className="assign card">
+    <section className="assign card" id="model-assignments">
       <h2>
         <Users />
         Model assignments
       </h2>
-      <h3>New trials</h3>
+      {h.scenarios && (
+        <label>
+          Experiment
+          <select value={scenario} onChange={(e) => change(e.target.value)}>
+            {Object.entries(h.scenarios).map(([key, s]) => (
+              <option key={key} value={key}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <small>
-        Default model {h.default_model || 'unset'} · Overrides apply only to IDs
-        in the new trial.
+        Saved default model {profile.default_model || 'unset'} · Overrides apply
+        only to IDs in the new trial.
       </small>
       <label>
         Apply to
@@ -618,17 +640,17 @@ function Assignment({ host: h, busy, act }: PanelProps) {
         >
           <option value="">Entire experiment</option>
           <option value="group">Selected agents</option>
-          {(h.assignment_slots ?? h.agents).map((id) => (
+          {slots.map((id) => (
             <option value={id} key={id}>
               {id}
-              {h.assignments[id] ? ' · ' + h.assignments[id] : ''}
+              {profile.assignments[id] ? ' · ' + profile.assignments[id] : ''}
             </option>
           ))}
         </select>
       </label>
       {agent === 'group' && (
         <div className="group">
-          {(h.assignment_slots ?? h.agents).map((id) => (
+          {slots.map((id) => (
             <label key={id}>
               <input
                 type="checkbox"
@@ -676,17 +698,16 @@ function Assignment({ host: h, busy, act }: PanelProps) {
           (agent === 'group'
             ? !group.length
             : selected === current &&
-              (Boolean(agent) || !Object.keys(h.assignments).length))
+              (Boolean(agent) || !Object.keys(profile.assignments).length))
         }
         onClick={() =>
-          act(
-            'assign',
-            agent === 'group'
-              ? { name: selected, agents: group }
-              : agent
-                ? { name: selected, agent }
-                : { name: selected },
-          )
+          act('assign', {
+            name: selected,
+            ...(agent === 'group'
+              ? { agents: group }
+              : { agent: agent || undefined }),
+            template: scenario === 'island' ? undefined : scenario,
+          })
         }
       >
         <Check />
@@ -694,7 +715,7 @@ function Assignment({ host: h, busy, act }: PanelProps) {
       </button>
       <div className="launch">
         <h3>The Island</h3>
-        <small>Quick start · {h.agents.length} agents</small>
+        <small>Quick start · {h.agents.length} agents · Island settings</small>
         <button
           className="primary"
           disabled={busy || !h.running || !canRun || !fits}
@@ -716,7 +737,8 @@ function Assignment({ host: h, busy, act }: PanelProps) {
 }
 
 export default function App() {
-  const { host, act, busy, error, offline } = useManager()
+  const { host, act, busy, error, offline, refresh } = useManager()
+  const [scenario, setScenario] = useState('island')
   const job = host?.job
   return (
     <>
@@ -748,7 +770,13 @@ export default function App() {
         )}
         {host && (
           <>
-            <Runner busy={busy} ready={host.running} />
+            <Runner
+              busy={busy}
+              ready={host.running}
+              host={host}
+              editModels={setScenario}
+              refreshModels={refresh}
+            />
             <Inspector />
             <h2 style={{ marginTop: 32 }}>Model Manager</h2>
             <Machine {...{ host, busy, act }} />
@@ -817,7 +845,11 @@ export default function App() {
             )}
             <div className="grid">
               <Library {...{ host, busy, act }} />
-              <Assignment {...{ host, busy, act }} />
+              <Assignment
+                key={scenario}
+                {...{ host, busy, act, scenario }}
+                change={setScenario}
+              />
             </div>
           </>
         )}

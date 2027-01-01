@@ -1,0 +1,210 @@
+.watch-toggle {
+  margin: 16px 0;
+  color: var(--mint);
+}
+.island {
+  margin-bottom: 22px;
+  background: #0c151f;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.island .row,
+.island-log {
+  padding: 14px 16px;
+}
+.island .row small {
+  margin: 0 auto 0 0;
+  color: var(--mint);
+}
+.island-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.island-tools select {
+  width: auto;
+  margin: 0;
+}
+.island-tools :is(button, select) {
+  padding: 6px 10px;
+  min-height: 35px;
+}
+.island-window {
+  overflow: auto;
+  max-height: 72vh;
+  overscroll-behavior: contain;
+}
+.island-art {
+  position: relative;
+  aspect-ratio: 1000/580;
+  background: #146781 url('/island.svg') center/cover;
+  container-type: inline-size;
+  isolation: isolate;
+}
+.island-site,
+.island-bubble,
+.islander span {
+  position: absolute;
+  line-height: 1.3;
+  color: #fff;
+  box-shadow: 0 2px 5px #09253249;
+}
+.island-site {
+  transform: translate(-50%, -100%);
+  text-align: center;
+  font-size: max(12px, 1.3cqw);
+  padding: 0.5cqw 1.4cqw;
+  border-radius: 1.1cqw;
+  background: #123439ed;
+  white-space: nowrap;
+  letter-spacing: 0.04em;
+}
+.island-site b {
+  text-transform: uppercase;
+}
+.island-site span {
+  display: block;
+  color: #c2f5df;
+  font-size: 0.94em;
+}
+.island .islander,
+.island .islander:enabled:hover {
+  position: absolute;
+  width: 4cqw;
+  height: 4.8cqw;
+  min-height: 0;
+  background: none;
+  transition-property: left, top, transform;
+  transition-timing-function: ease-in-out;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  overflow: visible;
+}
+.island .islander svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter: drop-shadow(0 1px 1px #11282277);
+}
+.islander span {
+  display: none;
+  top: 99%;
+  background: #113337;
+  border-radius: 6px;
+  font-size: max(12px, 1.3cqw);
+  padding: 2px 7px;
+  white-space: nowrap;
+}
+.islander[aria-pressed='true'] span,
+.islander:hover span,
+.islander:focus-visible span {
+  display: block;
+}
+.island .islander:hover,
+.island .islander:focus-visible {
+  z-index: 8 !important;
+}
+.islander:is([aria-pressed='true'], .acting, .recipient):before {
+  content: '';
+  position: absolute;
+  inset: 71% 0 -7%;
+  background: #fff9;
+  border: 0.28cqw solid #fff;
+  border-radius: 100%;
+  box-shadow: 0 0 0 2px #275651;
+}
+.islander.acting:before {
+  background: #ffdc43;
+}
+.islander.recipient:before {
+  background: #6fffd4;
+}
+.island-bubble {
+  pointer-events: none;
+  transform: translate(-50%, calc(-100% - 3.4cqw));
+  background: #fffdf1;
+  color: #1a3738;
+  padding: 0.8cqw 1.3cqw;
+  border-radius: 1.2cqw;
+  z-index: 6;
+  max-width: 31cqw;
+  font-size: max(13px, 1.45cqw);
+  text-align: center;
+}
+.island-bubble div {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.island-bubble:after {
+  content: '';
+  position: absolute;
+  top: 99%;
+  left: calc(50% - 0.8cqw);
+  border: 0.8cqw solid transparent;
+  border-top-color: #fffdf1;
+}
+.island-log b {
+  color: var(--mint);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .islander .move g:first-of-type path {
+    animation: stride 0.34s alternate infinite;
+    transform-origin: 20px 34px;
+  }
+  .islander .move g:first-of-type path + path {
+    animation-direction: alternate-reverse;
+  }
+  .islander :is(.move, .say, .consume, .give, .offer, .accept) .torso {
+    animation: bob 0.38s alternate infinite;
+  }
+  .islander .gather .torso {
+    animation: bend 0.6s alternate infinite;
+    transform-origin: 20px 34px;
+  }
+  .islander .rest .torso {
+    transform: translateY(5px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .island .islander {
+    transition: none;
+  }
+}
+@keyframes stride {
+  from {
+    transform: rotate(-32deg);
+  }
+  to {
+    transform: rotate(32deg);
+  }
+}
+@keyframes bob {
+  to {
+    transform: translateY(-2.5px);
+  }
+}
+@keyframes bend {
+  to {
+    transform: rotate(28deg) translateY(3px);
+  }
+}
+
+.island-bubble.below {
+  transform: translate(-50%, 3.4cqw);
+}
+.island-bubble.below:after {
+  top: auto;
+  bottom: 99%;
+  border-top-color: transparent;
+  border-bottom-color: #fffdf1;
+}
+.island-art.paused .islander svg * {
+  animation-play-state: paused;
+}
+.islander:has(.move) span {
+  display: block;
+}

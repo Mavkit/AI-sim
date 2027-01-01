@@ -1,3 +1,4 @@
+import { request, type Status } from './api'
 import { useState, type FormEvent } from 'react'
 import { Plus, X } from 'lucide-react'
 
@@ -29,16 +30,46 @@ const settings = [
 
 export default function Study({
   templates,
+  saved,
+  models,
+  refreshModels,
   blocked,
   create,
 }: {
+  saved?: Status['study_models']
+  models?: Status['models']
+  refreshModels?: () => Promise<void>
   templates: Studies
   blocked: boolean
   create: (body: Record<string, unknown>) => void
 }) {
   const [id, setId] = useState('002')
-  const [groups, setGroups] = useState(() => Object.entries(templates[id][1]))
-  const shared = id === '006'
+  const rowsFor = (key: string) =>
+    key === '006H' ||
+    key === '006I' ||
+    key === '006J' ||
+    key === '006K' ||
+    key === '006L' ||
+    key === '006M' ||
+    key === '006N'
+      ? Object.entries(templates[key][1])
+      : (saved?.[key]?.rows ?? Object.entries(templates[key][1]))
+  const [groups, setGroups] = useState(() => rowsFor(id))
+  const [observer, setObserver] = useState(saved?.[id]?.observer ?? '')
+  const extended = id === '006E'
+  const legacy = id === '006N'
+  const civic = id === '006M' || legacy
+  const aid = id === '006L' || civic
+  const explicit = id === '006K' || aid
+  const scarcity = id === '006J' || explicit
+  const learning = id === '006I' || scarcity
+  const mixed = id === '006H' || learning
+  const ecology = id === '006G' || mixed
+  const agency = id === '006F' || ecology
+  const centuries = extended || agency
+  const generations = id === '006D' || centuries
+  const social = id === '006B' || id === '006C' || generations
+  const shared = id === '006' || social
   const [preset, setPreset] = useState('Grand')
   const [growth, setGrowth] = useState(false)
   const [hours, setHours] = useState('24')
@@ -48,6 +79,41 @@ export default function Study({
   }>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  function modelSettings() {
+    const rows = groups.map(([name, n]) => [name.trim(), n] as const)
+    if (!shared && new Set(rows.map(([name]) => name)).size !== rows.length) {
+      setError('Combine duplicate model rows.')
+      return
+    }
+    return {
+      template: id,
+      ...(observer.trim() && { observer_model: observer.trim() }),
+      ...(shared
+        ? {
+            islands: (mixed ? rows.slice(0, 5) : rows).map(([name]) => name),
+            inhabitants: rows[0][1],
+          }
+        : { groups: Object.fromEntries(rows) }),
+    }
+  }
+  async function saveModels() {
+    setError('')
+    const settings = modelSettings()
+    if (!settings) return
+    setBusy(true)
+    try {
+      await request('study-models', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Genesis': '1' },
+        body: JSON.stringify(settings),
+      })
+      await refreshModels?.()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save models.')
+    } finally {
+      setBusy(false)
+    }
+  }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     if (busy || blocked) return
@@ -62,30 +128,27 @@ export default function Study({
       return
     }
     const data = new FormData(e.currentTarget)
-    const rows = groups.map(([name, n]) => [name.trim(), n] as const)
-    if (!shared && new Set(rows.map(([name]) => name)).size !== rows.length) {
-      setError('Combine duplicate model rows.')
-      return
-    }
+    const selection = modelSettings()
+    if (!selection) return
     const body: Record<string, unknown> = {
-      template: id,
-      ...(shared
-        ? {
-            islands: rows.map(([model]) => model),
-            inhabitants: rows[0][1],
-            geography: {
-              climate: data.get('climate'),
-              distance: Number(data.get('distance')),
-              area: Number(data.get('area')),
-              resources: Number(data.get('resources')),
-              growth,
-              limit: Number(data.get('limit')),
-              descent: data.get('descent'),
-              aging_days: Number(data.get('aging_days')),
-              lifespan: Number(data.get('lifespan')),
-            },
-          }
-        : { groups: Object.fromEntries(rows) }),
+      ...selection,
+      ...(shared && {
+        geography: {
+          climate: data.get('climate'),
+          distance: Number(data.get('distance')),
+          area: Number(data.get('area')),
+          resources: Number(data.get('resources')),
+          growth,
+          limit: Number(data.get('limit')),
+          descent: data.get('descent'),
+          aging_days: agency
+            ? 5
+            : generations
+              ? 1
+              : Number(data.get('aging_days')),
+          lifespan: Number(data.get('lifespan')),
+        },
+      }),
       duration_hours: Number(hours),
       language: data.get('language'),
       reasoning: data.get('reasoning'),
@@ -102,8 +165,6 @@ export default function Study({
     }
     for (const [key] of settings)
       if (data.get(key)) body[key] = Number(data.get(key))
-    if (data.get('observer_model'))
-      body.observer_model = data.get('observer_model')
     if (data.get('deadline'))
       body.deadline = Math.floor(
         new Date(String(data.get('deadline'))).getTime() / 1000,
@@ -155,12 +216,32 @@ export default function Study({
               onChange={(e) => {
                 const key = e.target.value
                 setId(key)
-                if (key === '006') {
+                if (
+                  key === '006E' ||
+                  key === '006F' ||
+                  key === '006G' ||
+                  key === '006H' ||
+                  key === '006I' ||
+                  key === '006J' ||
+                  key === '006K' ||
+                  key === '006L' ||
+                  key === '006M' ||
+                  key === '006N'
+                ) {
+                  setHours(key === '006E' ? '800' : '24000')
+                  setPreset('Extended')
+                  setGrowth(true)
+                } else if (key === '006B' || key === '006C' || key === '006D') {
+                  setHours('168')
+                  setPreset(saved?.[key] ? 'Custom' : 'Week')
+                  setGrowth(key === '006D')
+                } else if (key === '006') {
                   setHours('87600')
-                  setPreset('Grand')
+                  setPreset(saved?.[key] ? 'Custom' : 'Grand')
                   setGrowth(false)
                 } else if (shared) setHours('24')
-                setGroups(Object.entries(templates[key][1]))
+                setGroups(rowsFor(key))
+                setObserver(saved?.[key]?.observer ?? '')
               }}
             >
               {Object.entries(templates).map(([key, [title]]) => (
@@ -175,39 +256,162 @@ export default function Study({
           </strong>
         </div>
         <small>
-          {shared
-            ? 'One island per row. Equal starting populations. Repeat a tag to use it on multiple islands. Only benchmarked local models can run.'
-            : id === '004'
-              ? 'One isolated world per model. Group counts set the combined population of each world. Run worlds one at a time.'
-              : id === '005'
-                ? 'Two worlds with identical people. Every adult changes model in the second world.'
-                : 'All adults start together on the beach with equal supplies and optional institutions.'}
+          {aid
+            ? 'All five islands start with the same mix of six models. Counts below are per island. Val, Finn and Gus keep their Munin model on Island D with the original world seed of 41. Other model slots are shuffled by assignment seed.'
+            : mixed
+              ? 'Five islands with 20 founders each. Island E shares one beach and ecosystem between 10 Gemma and 10 IBM Granite residents. The assignment seed determines which founders change model. All five islands get local resource guidance and one chance to reconsider conflicting choices. This can add model calls beyond the estimate.'
+              : shared
+                ? 'One island per row. Equal starting populations. Repeat a tag to use it on multiple islands. Only benchmarked local models can run.'
+                : id === '004'
+                  ? 'One isolated world per model. Group counts set the combined population of each world. Run worlds one at a time.'
+                  : id === '005'
+                    ? 'Two worlds with identical people. Every adult changes model in the second world.'
+                    : 'All adults start together on the beach with equal supplies and optional institutions.'}
         </small>
+        {legacy && (
+          <small>
+            Residents remember local losses and quieter places. Adults can
+            express interest, invite a partner and choose whether to raise
+            children. Teaching and writing can also preserve their legacy.
+          </small>
+        )}
+        {civic && (
+          <small>
+            Voluntary councils can vote on beliefs, specialties, envoys,
+            treaties and war. Residents must travel to trade or contest distant
+            land. No nation, enemy or mission is assigned. Follow events in
+            Island Reports → Civilizations.
+          </small>
+        )}
+        {aid && (
+          <small>
+            Residents notice earlier signs of distress and remember requests,
+            gifts and promises. They decide whether to share, teach or develop
+            communal storage. Local skills and untaught methods can disappear
+            with their holders.
+          </small>
+        )}
+        {explicit && (
+          <small>
+            Each harvest names its resource. Residents can see depleted supplies
+            and recall earlier sources. If the final action still conflicts with
+            the summary, no substitute is harvested. Residents can notice signs
+            on the horizon and fish offshore if they invent and produce water
+            transport. Offshore trips risk injury. Personal preferences,
+            attachment, aging and caregiving shape voluntary family decisions.
+            Adults sleep at night by default. Residents can see signs of
+            distress in others. Severe stress needs to persist for illness to
+            build up.
+          </small>
+        )}
+        {scarcity && (
+          <small>
+            In 006J through 006N residents describe their own inventions without
+            a research menu. Follow local discoveries, shared supplies and land
+            recovery in Island Reports → Ecosystem.
+          </small>
+        )}
+        {learning && (
+          <small>
+            Agents choose their own goals, keep plans and promises, remember
+            failed attempts, gain experience and can donate wood to local
+            projects. Nearby residents can see who carries supplies.
+          </small>
+        )}
+        {ecology && (
+          <small>
+            Living ecosystems with distinct island resources, seasons, farming,
+            spoilage and local trade. Wild boars can injure hunters after day
+            one. Follow populations in Island Reports → Ecosystem.
+          </small>
+        )}
+        {agency && (
+          <small>
+            200 biological years · 24,000 hours. Residents choose their own
+            goals and can change them after new experiences. They remember
+            danger, local deaths and family teachings. View individual goals in
+            Island Reports → Society. With four hours per round, each year
+            allows 30 scheduled decisions per adult. This is 30 times the
+            scheduled rounds of 006E. Start with a short run to measure cost.
+          </small>
+        )}
+        {extended && (
+          <small>
+            200 biological years · 800 simulated hours. This is an independent
+            run with 006D’s founder traits and unique names across islands.
+            Agents can continue conversations, address up to three neighbors,
+            remember promises and negotiate. Agents select registered technology
+            names for designs, including water transport for boats. Compare the
+            first 168 hours against 006D using the same models, seeds and
+            population.
+          </small>
+        )}
+        {generations && (
+          <small>
+            Population growth is on.{' '}
+            {agency
+              ? 'Each year lasts 120 hours. Children become adults after 2,160 hours.'
+              : 'Each four hours adds one biological year. Children become adults after 72 hours.'}{' '}
+            Family members can inherit supplies. Contested claims can lead to
+            death. View families and estates in Island Reports → Generations.
+            New adults can increase runtime.
+          </small>
+        )}
+        {(id === '006C' || generations) && (
+          <small>
+            Limited resources regrow daily. Hunger, thirst, exhaustion, exposure
+            and illness can kill. Agents eat and drink from their supplies,
+            sleep by resting, and build shelter by settling. Track health and
+            happiness in Island Reports → Quality of Life.
+          </small>
+        )}
+        {social && (
+          <small>
+            Agents can talk while working, stay silent, or help a neighbor test
+            an invention. Nearby listeners can reply the next hour. The estimate
+            excludes extra reply turns.{' '}
+            {mixed ? (
+              `Keep the ${legacy ? '006M' : civic ? '006L' : aid ? '006K' : explicit ? '006J' : scarcity ? '006I' : learning ? '006H' : '006G'} seeds and world settings for a matched comparison.`
+            ) : (
+              <>
+                Keep the same models, order and settings as{' '}
+                {ecology ? '006F' : agency ? '006E' : extended ? '006D' : '006'}{' '}
+                for a matched comparison.
+              </>
+            )}
+          </small>
+        )}
         {shared && (
           <div className="runner-fields">
             <label>
               Experiment preset
               <select
-                value={preset}
+                disabled={centuries}
+                value={centuries ? 'Extended' : preset}
                 onChange={(e) => {
                   const key = e.target.value
                   setPreset(key)
                   const selected: Record<string, number[]> = {
                     Technical: [2, 24],
+                    Week: [20, 168],
                     Small: [5, 720],
                     Standard: [10, 8760],
                     Grand: [20, 87600],
                   }
                   if (selected[key]) {
                     const [n, d] = selected[key]
-                    setGroups(
-                      Object.keys(templates[id][1]).map((name) => [name, n]),
-                    )
+                    setGroups(groups.map(([name]) => [name, n]))
                     setHours(String(d))
-                    setGrowth(false)
+                    setGrowth(generations)
                   }
                 }}
               >
+                {centuries && (
+                  <option value="Extended">
+                    200 years · {agency ? '24,000' : '800'} hours
+                  </option>
+                )}
+                <option value="Week">One week · 20 per island</option>
                 <option value="Technical">Technical Smoke Test</option>
                 {['Small', 'Standard', 'Grand', 'Custom'].map((p) => (
                   <option key={p} value={p}>
@@ -233,24 +437,26 @@ export default function Study({
                 ['aging_days', 'Days per biological year', 365, 1, 365],
                 ['lifespan', 'Lifespan (years)', 85, 69, 120],
               ] as const
-            ).map(([key, title, value, min, max]) => (
-              <label key={key}>
-                {title}
-                <input
-                  type="number"
-                  name={key}
-                  defaultValue={value}
-                  min={min}
-                  max={max}
-                  required
-                />
-              </label>
-            ))}
+            )
+              .filter(([key]) => !generations || key !== 'aging_days')
+              .map(([key, title, value, min, max]) => (
+                <label key={key}>
+                  {title}
+                  <input
+                    type="number"
+                    name={key}
+                    defaultValue={value}
+                    min={min}
+                    max={max}
+                    required
+                  />
+                </label>
+              ))}
             <label>
               Population growth
               <input
                 type="checkbox"
-                disabled={preset === 'Technical'}
+                disabled={generations || preset === 'Technical'}
                 checked={growth}
                 onChange={(e) => setGrowth(e.target.checked)}
               />
@@ -272,73 +478,90 @@ export default function Study({
             </label>
           </div>
         )}
-        <div className="study-groups">
-          {groups.map(([name, size], i) => (
-            <div key={i}>
-              {shared && <strong>{String.fromCharCode(65 + i)}</strong>}
-              <input
-                required
-                aria-label={'Model ' + (i + 1)}
-                value={name}
-                onChange={(e) =>
-                  setGroups(
-                    groups.map((v, j) =>
-                      i === j ? [e.target.value, size] : v,
-                    ),
-                  )
-                }
-              />
-              <input
-                required
-                aria-label={'Group size ' + (i + 1)}
-                type="number"
-                min="1"
-                max="100"
-                value={size || ''}
-                onChange={(e) =>
-                  setGroups(
-                    groups.map((v, j) =>
-                      shared
-                        ? [v[0], Number(e.target.value)]
-                        : i === j
-                          ? [name, Number(e.target.value)]
-                          : v,
-                    ),
-                  )
-                }
-              />
-              <button
-                type="button"
-                disabled={groups.length <= (shared ? 2 : 1)}
-                aria-label={'Remove group ' + (i + 1)}
-                onClick={() => {
-                  if (shared) setPreset('Custom')
-                  setGroups(groups.filter((_, j) => j !== i))
-                  setReview(undefined)
-                }}
-              >
-                <X />
-              </button>
-            </div>
-          ))}
-          <button
-            type="button"
-            disabled={groups.length >= (shared ? 8 : 20)}
-            onClick={() => {
-              if (shared) setPreset('Custom')
-              setGroups([...groups, ['', shared ? groups[0][1] : 1]])
-              setReview(undefined)
-            }}
-          >
-            <Plus /> {shared ? 'Add island' : 'Add group'}
-          </button>
-        </div>
+        {mixed ? (
+          <div className="study-groups">
+            {groups.map(([name, n], i) => (
+              <div key={name}>
+                <strong>
+                  {aid ? 'A–E' : String.fromCharCode(65 + Math.min(i, 4))}
+                </strong>
+                <span>
+                  {name} × {aid ? n / 5 : n}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="study-groups">
+            {groups.map(([name, size], i) => (
+              <div key={i}>
+                {shared && <strong>{String.fromCharCode(65 + i)}</strong>}
+                <input
+                  required
+                  aria-label={'Model ' + (i + 1)}
+                  list="study-model-list"
+                  value={name}
+                  onChange={(e) =>
+                    setGroups(
+                      groups.map((v, j) =>
+                        i === j ? [e.target.value, size] : v,
+                      ),
+                    )
+                  }
+                />
+                <input
+                  required
+                  aria-label={'Group size ' + (i + 1)}
+                  type="number"
+                  min="1"
+                  max="100"
+                  value={size || ''}
+                  onChange={(e) =>
+                    setGroups(
+                      groups.map((v, j) =>
+                        shared
+                          ? [v[0], Number(e.target.value)]
+                          : i === j
+                            ? [name, Number(e.target.value)]
+                            : v,
+                      ),
+                    )
+                  }
+                />
+                <button
+                  type="button"
+                  disabled={groups.length <= (shared ? 2 : 1)}
+                  aria-label={'Remove group ' + (i + 1)}
+                  onClick={() => {
+                    if (shared) setPreset('Custom')
+                    setGroups(groups.filter((_, j) => j !== i))
+                    setReview(undefined)
+                  }}
+                >
+                  <X />
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              disabled={groups.length >= (shared ? 8 : 20)}
+              onClick={() => {
+                if (shared) setPreset('Custom')
+                setGroups([...groups, ['', shared ? groups[0][1] : 1]])
+                setReview(undefined)
+              }}
+            >
+              <Plus /> {shared ? 'Add island' : 'Add group'}
+            </button>
+          </div>
+        )}
         <div className="runner-fields">
           <label>
             Duration (hours)
             <input
               required
               type="number"
+              readOnly={centuries}
               value={hours}
               min="1"
               max={shared ? 87600 : 8760}
@@ -391,6 +614,8 @@ export default function Study({
                   name={key}
                   min={min}
                   max={max}
+                  key={key === 'decision_interval' ? String(agency) : key}
+                  readOnly={agency && key === 'decision_interval'}
                   required={value !== ''}
                   defaultValue={value}
                   placeholder="Automatic"
@@ -409,6 +634,9 @@ export default function Study({
               Daily and final observer
               <input
                 name="observer_model"
+                list="study-model-list"
+                value={observer}
+                onChange={(e) => setObserver(e.target.value)}
                 placeholder="Off · e.g. gpt-oss:20b"
               />
             </label>
@@ -419,6 +647,25 @@ export default function Study({
             benchmarked local model.
           </small>
         </details>
+        {refreshModels && !mixed && (
+          <>
+            <datalist id="study-model-list">
+              {models?.map((m) => (
+                <option key={m.name} value={m.name} />
+              ))}
+            </datalist>
+            <button type="button" onClick={saveModels}>
+              Save study models
+            </button>
+            <small>
+              {saved?.[id] &&
+              saved[id].observer === observer &&
+              JSON.stringify(saved[id].rows) === JSON.stringify(groups)
+                ? 'Saved for this design.'
+                : 'Saves model order, group sizes and observer for this design. Benchmark checks still apply.'}
+            </small>
+          </>
+        )}
         {review && (
           <div className="study-review">
             {review.arms.map((arm) => (

@@ -118,3 +118,38 @@ def test_stream_telemetry_does_not_capture_thinking(serve):
     parts.pop()
     with pytest.raises(GatewayError):
         Ollama("local", 2, stream=True).decide({}, {})
+
+
+def test_length_failure_is_identifiable_without_returning_partial_text(serve):
+    serve(
+        lambda request: httpx.Response(
+            200,
+            json={
+                "done": True,
+                "done_reason": "length",
+                "message": {"content": "private"},
+            },
+        )
+    )
+    with pytest.raises(GatewayError, match="output token limit") as exc:
+        Ollama("local", 2).decide({}, {})
+    assert exc.value.truncated
+    assert "private" not in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "enabled,detail,expected",
+    [
+        (False, "exceeds the available context size", False),
+        (True, "exceeds the available context size", True),
+        (True, "invalid format", False),
+    ],
+)
+def test_006n_context_recovery(serve, enabled, detail, expected):
+    serve(lambda req: httpx.Response(400, json={"error": "private " + detail}))
+    model = Ollama("local", 2)
+    model.recover_context = enabled
+    with pytest.raises(GatewayError) as exc:
+        model.decide({}, {})
+    assert exc.value.truncated is expected
+    assert "private" not in str(exc.value)

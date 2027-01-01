@@ -1,3 +1,4 @@
+import type { Status } from './api'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { FlaskConical, Pause, Play, Plus, StepForward } from 'lucide-react'
 import Study, { type Studies } from './Study'
@@ -51,7 +52,13 @@ function phase(run: Run) {
 export default function Runner({
   busy,
   ready,
+  host,
+  editModels,
+  refreshModels,
 }: {
+  host?: Status
+  editModels?: (id: string) => void
+  refreshModels?: () => Promise<void>
   busy: boolean
   ready: boolean
 }) {
@@ -109,6 +116,7 @@ export default function Runner({
 
   const templates = trials?.templates ?? []
   const template = templates.find((t) => t.id === scenario) ?? templates[0]
+  const profile = host?.scenario_models?.[template?.id ?? 'island'] ?? host
   const custom = template && template.id !== templates[0].id
   const runs = trials?.runs ?? []
   const running = runs.find((r) => r.running)
@@ -362,6 +370,9 @@ export default function Runner({
           {study && (
             <Study
               templates={trials.studies}
+              saved={host?.study_models}
+              models={host?.models}
+              refreshModels={refreshModels}
               blocked={blocked}
               create={(body) => void send('create', body)}
             />
@@ -388,6 +399,18 @@ export default function Runner({
                 ))}
               </select>
             </label>
+          )}
+          {template && profile && host?.scenarios && (
+            <p>
+              Saved default: {profile.default_model} ·{' '}
+              {Object.keys(profile.assignments).length} agent overrides ·{' '}
+              <a
+                href="#model-assignments"
+                onClick={() => editModels?.(template.id)}
+              >
+                Edit models
+              </a>
+            </p>
           )}
           <div key={template?.id}>
             <label className="optional-institution">

@@ -25,11 +25,16 @@ MAX_RESPONSE_BYTES = 64 * 1024
 OPTIONS = {"num_ctx": 4096, "num_predict": 192, "temperature": 0.7}
 
 
+class OutputLimitError(ValueError):
+    """The provider stopped before completing the structured response."""
+
+
 class GatewayError(Exception):
     """Failure without provider response contents or private observations."""
 
     cost_micros: int | None = None
     budget_blocked = False
+    truncated = False
 
     def __init__(self, message: str, attempts: int = 0, latency_ms: int = 0):
         super().__init__(message)
@@ -73,7 +78,9 @@ def _read(response: httpx.Response, stream_start: float | None = None) -> dict:
         result = json.loads(data)
     if not isinstance(result, dict) or result.get("done") is not True:
         raise ValueError
-    if result.get("done_reason") == "length" or "error" in result:
+    if result.get("done_reason") == "length":
+        raise OutputLimitError
+    if "error" in result:
         raise ValueError
     content = result["message"]["content"]
     if not isinstance(content, str) or not content.strip():
@@ -127,9 +134,72 @@ VERBS = {
 }
 
 
-def study_prompt(language: str) -> str:
+def study_prompt(language: str, study: str | None = None) -> str:
+    from . import (
+        action_history,
+        agency,
+        aid,
+        choice_review,
+        civic,
+        community,
+        continuity,
+        dialogue,
+        ecology,
+        generations,
+        kinship,
+        learning,
+        recovery,
+        resource_actions,
+        survival,
+    )
+
     return (
-        SYSTEM_PROMPT
+        (
+            (
+                dialogue.PROMPT.replace("or rest for silence", "or silence")
+                + survival.PROMPT
+                + agency.PROMPT.replace(
+                    "On reply turns rest means silence only.",
+                    "On reply turns silence is not sleep.",
+                )
+                + recovery.PROMPT
+                + (civic.PROMPT if study in ecology.CIVIC_STUDIES else "")
+                + (aid.PROMPT if study in ecology.AID_STUDIES else "")
+                if study in ecology.EXPLICIT_STUDIES
+                else dialogue.PROMPT + survival.PROMPT + agency.PROMPT
+            )
+            + (
+                ecology.PROMPT.replace(" unless preserved", "").replace(
+                    " Dried rations must be opened.", ""
+                )
+                if study in ecology.SCARCITY_STUDIES
+                else ecology.PROMPT
+                if study in ecology.STUDIES
+                else ""
+            )
+            + (
+                resource_actions.PROMPT
+                + dialogue.ATTRIBUTION_PROMPT
+                + action_history.PROMPT
+                + kinship.PROMPT
+                + (continuity.PROMPT if study == ecology.LEGACY else "")
+                if study in ecology.EXPLICIT_STUDIES
+                else choice_review.PROMPT
+                if study in ecology.GUIDED
+                else ""
+            )
+            + (learning.PROMPT if study in ecology.LEARNERS else "")
+            if study in generations.AGENCY_STUDIES
+            else dialogue.PROMPT + survival.PROMPT + generations.PROMPT
+            if study == generations.EXTENDED
+            else community.PROMPT + survival.PROMPT + generations.PROMPT
+            if study in generations.STUDIES.values()
+            else community.PROMPT + survival.PROMPT
+            if study == survival.DESIGN
+            else community.PROMPT
+            if study == community.DESIGN
+            else SYSTEM_PROMPT
+        )
         + f" Use {language} for communication. Keep schema keys and action identifiers unchanged."
     )
 
@@ -166,7 +236,11 @@ def build_messages(
         {
             "role": "user",
             "content": json.dumps(
-                context, allow_nan=False, ensure_ascii=False, sort_keys=True
+                context,
+                allow_nan=False,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":") if "learning" in context else None,
             ),
         },
     ]
@@ -199,6 +273,7 @@ class Ollama:
         self.system_prompt = system_prompt
         self.stream = stream
         self.options = OPTIONS.copy()
+        self.recover_context = False
         self.keep_alive = 300
         self.think: bool | str = False
         self.model = model
@@ -224,6 +299,16 @@ class Ollama:
                     with client.stream("POST", self.url, json=payload) as response:
                         if response.status_code in {502, 503, 504} and attempt == 1:
                             continue
+                        if self.recover_context and response.status_code == 400:
+                            detail = next(response.iter_bytes(), b"")[:512]
+                            if b"exceeds the available context size" in detail:
+                                error = GatewayError(
+                                    "Ollama context limit exceeded",
+                                    attempt,
+                                    round((monotonic() - start) * 1000),
+                                )
+                                error.truncated = True
+                                raise error
                         if response.status_code != 200:
                             failure = f"Ollama HTTP {response.status_code}"
                             break
@@ -248,6 +333,17 @@ class Ollama:
                     }
                 except httpx.ConnectError:
                     failure = "Ollama unavailable"
+                except OutputLimitError:
+                    error = GatewayError(
+                        "Ollama reached the output token limit",
+                        attempt,
+                        round((monotonic() - start) * 1000),
+                    )
+                    error.truncated = True
+                    raise error from None
+                except httpx.TimeoutException:
+                    failure = "Ollama request timed out"
+                    break
                 except httpx.HTTPError:
                     failure = "Ollama request failed"
                     break

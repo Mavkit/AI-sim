@@ -219,7 +219,8 @@ class Store:
                    r.config->'experiment'->'duration_hours',r.config->'experiment'->'max_decisions',
                    r.config->'experiment'->'max_tokens',r.config->'experiment'->'study',
                    r.config->'experiment'->'context_limit',r.config->'experiment'->'population',
-                   r.config->'experiment'->'deadline',c.state->'atlas'->'next_round_size'
+                   r.config->'experiment'->'deadline',c.state->'atlas'->'next_round_size',
+                   c.state->'atlas'->'extinct'
             FROM genesis_runs r JOIN genesis_checkpoints c
               ON r.id=c.run_id AND r.latest_tick=c.tick
             WHERE r.config ? 'experiment' AND c.state ? 'agents'
@@ -242,6 +243,7 @@ class Store:
                         "population",
                         "deadline",
                         "next_round_size",
+                        "extinct",
                     ),
                     row,
                     strict=True,

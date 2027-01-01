@@ -1,7 +1,94 @@
+import type { Ecology } from './Ecosystem'
+import type { Writing } from './WritingReport'
+import type { Generations } from './Generations'
+import type { Survival } from './QualityOfLife'
 import { useState } from 'react'
 
 type MapOf<T> = Record<string, T>
 export type Atlas = {
+  continuity?: MapOf<MapOf<number>>
+  civic?: import('./Civilizations').Civic
+  scarcity?: {
+    sites: MapOf<{
+      built: MapOf<{ builder: string; hour: number }>
+      damage: number
+      pressure: number
+      water: number
+      ground: number
+      power: number
+      stores: MapOf<number>
+      trees: number[]
+      totals: MapOf<number>
+    }>
+    cargo: MapOf<{ origin: string; item: string; units: number }>
+  }
+  ecology?: Ecology
+  writing?: Writing
+  learning?: MapOf<{
+    practice?: MapOf<number>
+    commitments?: {
+      hour: number
+      speaker: string
+      text: string
+      intent: string
+    }[]
+    setbacks?: {
+      hour: number
+      attempt: (string | null)[]
+      result: string
+      count: number
+    }[]
+    projects?: MapOf<{
+      function: string
+      seen: number
+      stage: string
+      effort: number
+      required: number
+    }>
+  }>
+  agency?: MapOf<{
+    motives: MapOf<number>
+    goals: { hour: number; goal: string }[]
+    regret: number
+    fear: number
+    grief: number
+    memories: {
+      hour: number
+      name?: string
+      cause?: string
+      danger?: MapOf<number>
+    }[]
+    teachings: { from: string; practice?: string; tradition?: string }[]
+  }>
+  generations?: Generations
+  survival?: Survival
+  aid?: {
+    counts: MapOf<MapOf<number>>
+    losses: MapOf<{
+      site: string
+      skill: string
+      last_methods: string[]
+      practice: MapOf<number>
+    }>
+    open: {
+      site: string
+      kind: string
+      donor: string
+      recipient: string
+      item: string
+      due: number
+    }[]
+  }
+  community?: MapOf<{
+    loneliness: number
+    belonging: number
+    curiosity: number
+    acquaintances: MapOf<number>
+    replies: number
+  }>
+  rules?: { distance: number; climate: string }
+  passages?: MapOf<{ origin: string; destination: string; arrival: number }>
+  births?: MapOf<{ hour: number; parents?: string[]; site?: string }>
   homes: MapOf<string>
   coasts: string[]
   origins: MapOf<string>
@@ -10,7 +97,11 @@ export type Atlas = {
   minerals: MapOf<number>
   claims: MapOf<string>
   settlements: MapOf<string>
+  disputes?: string[][]
   projects: MapOf<{
+    reserved_wood?: number
+    wood_donors?: MapOf<number>
+    location?: string
     owner: string
     title: string
     stage: string
@@ -38,7 +129,22 @@ export type Research = {
   conflicts: string[]
 }
 type Agent = { name: string; location: string; inventory: MapOf<number> }
-const colors = [
+export function founderModels(
+  a: Atlas,
+  models: MapOf<string> | undefined,
+  group: string,
+) {
+  const counts = new Map<string, number>()
+  for (const [id, g] of Object.entries(a.origins).sort()) {
+    const name = models?.[id]
+    if (g === group && !a.births?.[id] && name)
+      counts.set(name, (counts.get(name) ?? 0) + 1)
+  }
+  return [...counts]
+    .map(([name, n]) => (counts.size > 1 ? n + '× ' + name : name))
+    .join(' · ')
+}
+export const colors = [
   '#69d8c2',
   '#ffbe79',
   '#91b7ff',
@@ -193,10 +299,7 @@ export default function Archipelago({
                     (research?.conflicts.filter((s) => land.includes(s))
                       .length ?? 0) + ' contested sites',
                   Population: here.length + ' present',
-                  Model:
-                    models[
-                      Object.keys(a.origins).find((k) => a.origins[k] === g)!
-                    ],
+                  Model: founderModels(a, models, g) || 'Unknown',
                   Inventory:
                     here.reduce(
                       (sum, k) =>

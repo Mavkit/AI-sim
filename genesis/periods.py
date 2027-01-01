@@ -72,6 +72,8 @@ class _Window:
             elif action == "charter_expired":
                 self.add("Charters expired", event)
             return
+        if source == "conversation" and event["outcome"] == "accepted":
+            self.add("Messages", event)
         if source not in ("routine", "model"):
             return
         self.add("Decisions", event)
@@ -215,7 +217,7 @@ def _render(
         now = current.counts["Messages"] / current.counts["Decisions"]
         old = previous.counts["Messages"] / previous.counts["Decisions"]
         lines.append(
-            f"Messages accounted for {now:.1%} of decisions versus {old:.1%} previously. This ratio alone cannot establish cooperation. Decision samples {current.first['Decisions']} and {previous.first['Decisions']}."
+            f"Agents sent messages in {now:.1%} of decisions versus {old:.1%} previously. This ratio alone cannot establish cooperation. Decision samples {current.first['Decisions']} and {previous.first['Decisions']}."
         )
     else:
         lines.append(

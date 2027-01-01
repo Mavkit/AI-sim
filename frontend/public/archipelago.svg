@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 246">
+<defs>
+ <linearGradient id="grass" x2=".2" y2="1"><stop stop-color="#5baa66"/><stop offset="1" stop-color="#ccdb74"/></linearGradient>
+ <pattern id="crops" width="12" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(15)"><rect width="12" height="10" fill="#da9c52"/><path d="M0 8h12" stroke="#855337" stroke-width="3"/><path d="M6 9Q1 7 1 3Q5 2 6 7Q7 2 11 3Q11 7 6 9" fill="#477c39"/><path d="M6 7Q3 3 6 0Q9 3 6 7" fill="#d3ef76"/></pattern>
+ <path id="shore" d="M27 111Q12 70 69 57Q91 14 154 32Q195 9 243 43Q303 35 314 92Q361 120 322 159Q325 198 255 201Q205 237 159 218Q101 232 65 194Q-5 175 27 111"/>
+ <path id="inland" d="M42 107Q30 79 86 65Q99 34 150 46Q190 27 238 54Q301 50 301 107Q329 140 301 149Q295 190 239 181Q190 156 135 188Q50 190 41 148Z"/>
+ <g id="tree"><ellipse rx="11" ry="4" fill="#214734" opacity=".35"/><path d="M-2 1v-12h4v12" fill="#814c32"/><path d="M0-5Q-18-5-9-19Q-6-32 3-29Q10-26 10-20Q17-8 0-5" fill="#145a49"/><path d="M-9-13Q-11-27 0-29Q9-30 10-15Q4-10 0-14Q-5-9-9-13" fill="#2d9052"/><path d="M-8-20Q-4-35 7-25Q-1-27-8-20" fill="#a7d867"/></g>
+ <g id="grove"><use href="#tree" x="-16"/><use href="#tree" x="14" y="-4"/><use href="#tree" y="8"/></g>
+ <g id="palm"><path d="M0 0Q-5-15 4-28" stroke-width="4" fill="none" stroke="#a25e34"/><path d="M4-26Q-8-41-18-26Q-8-30 2-25Q-14-26-12-12Q-5-21 3-23Q0-16 7-10L6-24Q17-22 21-15Q21-30 8-26Q15-33 25-30Q12-42 5-28" fill="#17664b"/><path d="M-18-26Q-8-41 4-26Q-7-33-18-26M6-27Q11-42 25-30Q13-34 6-27" fill="#91bf41"/></g>
+</defs>
+<use href="#shore" fill="#74efd2" stroke="#5ae2d2" stroke-width="21" opacity=".5"/>
+<use href="#shore" fill="#e9aa61" stroke="#e3fff1" stroke-width="5"/>
+<use href="#shore" y="-3" fill="#ffe19a"/>
+<use href="#inland" fill="url(#grass)"/>
+<path d="M69 83Q171 45 285 90L273 159Q182 213 76 150Z" stroke="#ebce85" stroke-width="9" fill="none"/>
+<path d="M183 66Q202 120 254 126T278 171Q263 190 300 196" stroke="#fff3bc" stroke-width="20" fill="none"/>
+<path d="M183 66Q202 120 254 126T278 171Q263 190 300 196" stroke="#3fc6d0" stroke-width="14" fill="none"/>
+<path d="M39 141Q52 110 93 125T116 159Q87 184 55 164Z" fill="#30b4c6" stroke="#e6eaae" stroke-width="4"/>
+<path d="M50 145h14m10 14h18m-6-24h9m151-10h9m19 32h8" stroke="#baf8ff" stroke-width="2" stroke-linecap="round"/>
+<path d="M125 74l35-47 15 14 17-30 42 68Z" fill="#495f6c"/>
+<path d="M125 74l35-47-6 31 21-17 17-30 4 38-28 22Z" fill="#8aa198"/>
+<path d="M144 48l16-21 14 15-14-5-3 7-4-3ZM173 44l19-33 19 31-13-7-4 6-6-11Z" fill="#fff8d9"/>
+<path d="M235 61L284 66 301 96 264 112 229 98Z" fill="url(#crops)" stroke="#f5d27a" stroke-width="3"/>
+<use href="#grove" x="86" y="77"/><use href="#grove" x="54" y="97"/><use href="#tree" x="113" y="95"/>
+<use href="#tree" x="129" y="151"/><use href="#tree" x="220" y="145"/><use href="#palm" x="130" y="199"/><use href="#palm" x="234" y="201"/>
+<path d="M170 203v28m13-28v28" stroke="#663c32" stroke-width="3"/><path d="M176 202v30" stroke="#b6764e" stroke-width="20" stroke-dasharray="5 1"/>
+</svg>
